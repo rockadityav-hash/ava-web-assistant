@@ -34,6 +34,15 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
                         {"Sec-Fetch-Site": "cross-site"}):
             self.assertEqual((await self.client.get("/api/status", headers=headers)).status_code, 403)
 
+    async def test_shared_link_navigation(self):
+        headers = {'Sec-Fetch-Site': 'cross-site', 'Sec-Fetch-Mode': 'navigate',
+                   'Sec-Fetch-Dest': 'document'}
+        with patch.object(ava, 'PUBLIC', True), patch.object(ava, 'PUBLIC_HOSTS', {'localhost'}):
+            self.assertEqual((await self.client.get('/', headers=headers)).status_code, 200)
+            self.assertEqual((await self.client.get('/', headers={**headers, 'Sec-Fetch-Dest': 'iframe'})).status_code, 403)
+            self.assertEqual((await self.client.get('/api/status', headers=headers)).status_code, 403)
+            self.assertEqual((await self.client.post('/api/chat', headers=headers, json={})).status_code, 403)
+
     async def test_missing_configuration(self):
         with patch.object(ava, "GROQ_KEY", ""), patch.object(ava, "FISH_KEY", ""):
             chat = await self.client.post("/api/chat", json={"messages": [{"role": "user", "content": "Hello"}]})

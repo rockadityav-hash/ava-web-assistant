@@ -46,7 +46,14 @@ async def local_only(request: Request, call_next):
     hosts = PUBLIC_HOSTS if PUBLIC else {"127.0.0.1", "localhost", "::1"}
     if hostname not in hosts or not origin_ok:
         return JSONResponse({"detail": "Host or origin not allowed."}, status_code=403)
-    if request.headers.get("sec-fetch-site") == "cross-site":
+    # Shared links (for example from WhatsApp) may arrive as cross-site
+    # top-level navigations. The public landing page is safe to open.
+    shared_navigation = (
+        PUBLIC and request.method == 'GET' and request.url.path == '/'
+        and request.headers.get('sec-fetch-mode', '') in ('', 'navigate')
+        and request.headers.get('sec-fetch-dest', '') in ('', 'document')
+    )
+    if request.headers.get("sec-fetch-site") == "cross-site" and not shared_navigation:
         return JSONResponse({"detail": "Cross-site requests are blocked."}, status_code=403)
     response = await call_next(request)
     response.headers["X-Content-Type-Options"] = "nosniff"
