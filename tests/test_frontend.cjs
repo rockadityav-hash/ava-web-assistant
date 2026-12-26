@@ -1,0 +1,50 @@
+// Optional Node smoke test for the plain JavaScript logic.
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+const {randomUUID} = require("node:crypto");
+
+class Element {
+  constructor() {
+    this.style = {setProperty() {}};
+    this.dataset = {};
+    this.classList = {add() {}, toggle() {}, contains() { return false; }};
+    this.hidden = true;
+  }
+  append() {}
+  replaceChildren() {}
+  setAttribute() {}
+  addEventListener() {}
+}
+const elements = new Map();
+const document = {
+  querySelector(selector) {
+    if (!elements.has(selector)) elements.set(selector, new Element());
+    return elements.get(selector);
+  },
+  createElement() { return new Element(); },
+  createTextNode(text) { return {text}; },
+  addEventListener() {}
+};
+const context = vm.createContext({
+  document, window: {addEventListener() {}}, crypto: {randomUUID},
+  setTimeout() { return 1; }, clearTimeout() {}, cancelAnimationFrame() {},
+  fetch: async () => ({ok: true, json: async () => ({
+    groq_configured: false, voice_configured: false, user_title: "Boss"
+  })})
+});
+const root = path.join(__dirname, "..", "static");
+vm.runInContext(fs.readFileSync(path.join(root, "zones.js"), "utf8"), context);
+vm.runInContext(fs.readFileSync(path.join(root, "app.js"), "utf8"), context);
+const run = code => vm.runInContext(code, context);
+assert.equal(run('splitSentences("Hello. Next", false).sentences[0]'), "Hello.");
+assert.equal(run('splitSentences("Hello. Next", true).sentences[1]'), "Next");
+assert.equal(run('splitSentences("Here is a useful first clause, followed by more", false, true).sentences[0]'), "Here is a useful first clause,");
+assert.match(run('localCommand("What time is it?")'), /^It is /);
+assert.match(run('localCommand("What is the date?")'), /^Today is /);
+assert.match(run('localCommand("Set a timer for five minutes")'), /Timer set for five minutes/);
+assert.equal(run("timers.size"), 1);
+assert.match(run('localCommand("Set a timer for 999 hours")'), /between one second and 24 hours/);
+assert.equal(run('localCommand("Explain timers")'), null);
+console.log("Frontend logic checks passed.");

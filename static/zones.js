@@ -1,0 +1,32 @@
+// All coordinates are percentages of the original 1672 × 941 image.
+// x/y are the top-left corner, w/h are width and height.
+const AVA_ZONES = {
+  core:       {x: 42.3, y: 14.7, w: 17.8, h: 31.5, kind: "core"},
+  rings:      {x: 29.0, y: 5.6,  w: 42.5, h: 47.0, kind: "rings"},
+  particles:  {x: 27.5, y: 8.0,  w: 44.0, h: 45.0, kind: "particles"},
+  panels:     {x: 77.8, y: 18.2, w: 20.4, h: 39.8, kind: "shimmer"},
+  waveform:   {x: 19.6, y: 85.0, w: 3.0,  h: 5.0,  kind: "waveform"},
+  greeting:   {x: 36.5, y: 57.0, w: 30.5, h: 7.0},
+  status:     {x: 2.0,  y: 66.1, w: 10.5, h: 7.0},
+  input:      {x: 23.5, y: 84.3, w: 58.4, h: 6.3},
+  send:       {x: 83.3, y: 84.3, w: 3.9,  h: 6.3},
+  talk:       {x: 19.0, y: 83.8, w: 5.0,  h: 7.2},
+  home:       {x: 1.2,  y: 17.2, w: 11.7, h: 6.5},
+  chat:       {x: 1.2,  y: 24.5, w: 11.7, h: 6.5},
+  tools:      {x: 1.2,  y: 31.5, w: 11.7, h: 6.5},
+  voice:      {x: 1.2,  y: 38.5, w: 11.7, h: 6.5},
+  settings:   {x: 1.2,  y: 45.4, w: 11.7, h: 6.5},
+  about:      {x: 1.2,  y: 52.0, w: 11.7, h: 6.5},
+  summarize:  {x: 79.0, y: 27.4, w: 17.9, h: 6.4},
+  plan:       {x: 79.0, y: 34.7, w: 17.9, h: 6.4},
+  code:       {x: 79.0, y: 42.0, w: 17.9, h: 6.4},
+  search:     {x: 79.0, y: 49.3, w: 17.9, h: 6.4},
+  study:      {x: 27.4, y: 71.4, w: 13.0, h: 6.5},
+  ideas:      {x: 41.2, y: 71.4, w: 10.0, h: 6.5},
+  focus:      {x: 52.4, y: 71.4, w: 13.7, h: 6.5},
+  fact:       {x: 66.9, y: 71.4, w: 10.0, h: 6.5},
+  theme:      {x: 8.7,  y: 90.8, w: 3.4,  h: 4.0},
+  profile:    {x: 95.0, y: 6.4,  w: 3.3,  h: 5.8},
+  pro:        {x: 87.3, y: 6.4,  w: 6.7,  h: 5.8},
+  quick:      {x: 94.5, y: 20.2, w: 3.5,  h: 5.3}
+};
