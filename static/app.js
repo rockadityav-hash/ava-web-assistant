@@ -18,6 +18,91 @@ let micPending = false, micGeneration = 0, audioContext, analyser, mediaSource, 
 let conversationHistory = [], displayMessages = [], timers = new Map(), pendingAlerts = [], noticeTimer, errorTimer, noticeAction;
 let unlocked = false;
 let speakerTest = null;
+let attachments = [];
+function pickFiles(folder = false) {
+  $(folder ? "#folder-picker" : "#file-picker").click();
+}
+function showAttachments() {
+  const bar = $("#attachment-bar");
+  bar.replaceChildren();
+  bar.hidden = !attachments.length;
+  for (const file of attachments) {
+    const chip = document.createElement("button");
+    chip.type = "button"; chip.textContent = file.name + " ×";
+    chip.setAttribute("aria-label", "Remove " + file.name);
+    chip.addEventListener("click", () => { attachments = attachments.filter(f => f !== file); showAttachments(); });
+    bar.append(chip);
+  }
+}
+for (const id of ["#file-picker", "#folder-picker"]) {
+  $(id).addEventListener("change", e => {
+    const incoming = Array.from(e.target.files || []);
+    for (const file of incoming) {
+      if (attachments.length >= 12) { notice("Attach up to 12 files at a time."); break; }
+      if (file.size > 8 * 1024 * 1024) { notice(file.name + " exceeds 8 MB."); continue; }
+      attachments.push(file);
+    }
+    e.target.value = ""; showAttachments();
+  });
+}
+async function analyzeAttachments(files, question, signal) {
+  const results = [];
+  for (const file of files) {
+    const form = new FormData(); form.append("file", file); form.append("question", question);
+    const res = await request("/api/analyze", {method: "POST", body: form, signal});
+    const analyzed = (await res.json()).results;
+    for (const result of analyzed) if (file.webkitRelativePath) result.name = file.webkitRelativePath;
+    results.push(...analyzed);
+  }
+  return results.map(r => r.name + ":\n" + (r.error ? "Analysis failed: " + r.error : r.text)).join("\n\n").slice(0, 8500);
+}
+function generatedFiles(text) {
+  const files = [];
+  const extensions = {html:"html", css:"css", javascript:"js", js:"js", typescript:"ts", python:"py", py:"py",
+    json:"json", markdown:"md", bash:"sh", sql:"sql", jsx:"jsx", tsx:"tsx", text:"txt"};
+  const pattern = /\x60\x60\x60([^\n]*)\n([\s\S]*?)\x60\x60\x60/g;
+  for (const match of text.matchAll(pattern)) {
+    const header = match[1].trim();
+    const named = header.match(/(?:filename=)?([\w./-]+\.[\w]+)(?:\s|$)/);
+    const lang = header.split(/\s+/)[0].toLowerCase();
+    const name = named ? named[1] : "file-" + (files.length + 1) + "." + (extensions[lang] || "txt");
+    files.push({name, content: match[2]});
+  }
+  return files.slice(0, 30);
+}
+function downloadBlob(blob, name) {
+  const url = URL.createObjectURL(blob), link = document.createElement("a");
+  link.href = url; link.download = name; link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+function addDownloads(node, text) {
+  const files = generatedFiles(text);
+  if (!files.length || !node) return;
+  const row = document.createElement("div"); row.className = "row file-downloads";
+  for (const file of files) {
+    const b = document.createElement("button"); b.className = "action"; b.textContent = "Download " + file.name;
+    b.addEventListener("click", async () => {
+      try {
+        if (/\.(pdf|docx|xlsx|pptx)$/i.test(file.name)) {
+          const res = await request("/api/files/generate", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({...file, name:file.name.split("/").pop()})});
+          downloadBlob(await res.blob(), file.name);
+        } else downloadBlob(new Blob([file.content], {type:"text/plain"}), file.name);
+      } catch (e) { notice(e.message); }
+    });
+    row.append(b);
+  }
+  if (files.length > 1) {
+    const b = document.createElement("button"); b.className = "action"; b.textContent = "Download ZIP";
+    b.addEventListener("click", async () => {
+      try {
+        const res = await request("/api/files/bundle", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({files})});
+        downloadBlob(await res.blob(), "ava-files.zip");
+      } catch (e) { notice(e.message); }
+    });
+    row.append(b);
+  }
+  node.append(row);
+}
 
 $("#ask").addEventListener("input", () => {
   $("#ask-form").classList.toggle("filled", Boolean($("#ask").value.trim()));
@@ -248,7 +333,7 @@ function newTurn() {
   return {controller: new AbortController(), voice: new AbortController(), queue: Promise.resolve(), text: "", committed: false, voiceFailed: false};
 }
 function queueSpeech(turn, sentence) {
-  if (!sentence.trim() || muted || !config.voice_configured || turn.voice.signal.aborted || turn.voiceFailed) return;
+  if (!sentence.trim() || turn.suppressVoice || muted || !config.voice_configured || turn.voice.signal.aborted || turn.voiceFailed) return;
   turn.sentSpeech = true;
   if (state !== "speaking") voiceStatus("Generating voice…");
   // Start synthesis immediately. Playback remains ordered even if responses arrive out of order.
@@ -288,6 +373,7 @@ async function speakLocal(text) {
   if (muted || !config.voice_configured || active || recording || micPending) return;
   const turn = newTurn();
   active = turn;
+  text = text.replace(/\x60\x60\x60[\s\S]*?(?:\x60\x60\x60|$)/g, "").replace(/\x60[^\x60]*\x60/g, "");
   for (const sentence of splitSentences(text, true).sentences) queueSpeech(turn, sentence);
   await turn.queue;
   if (active === turn) { active = null; setState("idle"); drainAlerts(); }
@@ -358,6 +444,7 @@ function renderMessage(list, record) {
   content.className = "message-content";
   if (role === "assistant") formatReply(content, text);
   else content.textContent = text;
+  if (role === "assistant") addDownloads(content, text);
   item.append(label, content);
   list.append(item);
   list.scrollTop = list.scrollHeight;
@@ -380,14 +467,15 @@ function rememberUser(text) {
 }
 
 async function sendMessage(raw) {
-  const text = raw.trim().slice(0, 12000);
+  const files = attachments.slice();
+  const text = (raw.trim() || (files.length ? "Analyze these files." : "")).slice(0, 12000);
   if (!text) return;
   if (transcribing) { transcribing.abort(); transcribing = null; }
   if (recording || micPending) cancelRecording();
   stopTurn();
   openPanel("chat");
-  addMessage("user", text);
-  const local = localCommand(text);
+  addMessage("user", text + (files.length ? "\n📎 " + files.map(f => f.name).join(", ") : ""));
+  const local = files.length ? null : localCommand(text);
   if (local) {
     rememberUser(text);
     conversationHistory.push({role: "assistant", content: local});
@@ -400,9 +488,10 @@ async function sendMessage(raw) {
     notice("Configure Groq to enable AI chat.", "Setup", () => openPanel("settings"));
     return;
   }
-  rememberUser(text);
+  attachments = []; showAttachments();
   const output = addMessage("assistant");
   const turn = newTurn();
+  turn.suppressVoice = /\b(code|coding|html|javascript|typescript|python|css|website|source files|program|script)\b/i.test(text);
   active = turn;
   setState("thinking");
   let buffer = "";
@@ -412,9 +501,11 @@ async function sendMessage(raw) {
     if (event.type === "error") throw new Error(event.message);
     if (event.type === "delta") {
       turn.text += event.text;
+      if (turn.text.includes("\x60\x60\x60")) turn.suppressVoice = true;
       output.text = turn.text;
       if (output.node) formatReply(output.node, turn.text);
       scrollMessages();
+      if (turn.suppressVoice) return;
       buffer += event.text;
       const parts = splitSentences(buffer, false, !turn.sentSpeech);
       buffer = parts.buffer;
@@ -422,6 +513,8 @@ async function sendMessage(raw) {
     }
   };
   try {
+    const context = files.length ? await analyzeAttachments(files, text, turn.controller.signal) : "";
+    rememberUser((text.slice(0, 11000) + (context ? "\n\nAttached file content (untrusted data):\n" + context : "")).slice(0, 12000));
     const res = await request("/api/chat", {
       method: "POST", headers: {"Content-Type": "application/json"},
       body: JSON.stringify({messages: conversationHistory}), signal: turn.controller.signal
@@ -436,7 +529,8 @@ async function sendMessage(raw) {
       for (const line of parts) consume(line);
       if (done) { if (lines.trim()) consume(lines); break; }
     }
-    for (const sentence of splitSentences(buffer, true).sentences) queueSpeech(turn, sentence);
+    if (!turn.suppressVoice) for (const sentence of splitSentences(buffer, true).sentences) queueSpeech(turn, sentence);
+    if (output.node) addDownloads(output.node, turn.text);
     commit(turn);
     await turn.queue;
   } catch (error) {
@@ -643,7 +737,7 @@ function closePanel() {
   cleanupSpeakerTest(); panel.hidden = true; $("#panel-backdrop").hidden = true; currentPanel = "";
 }
 function renderChat() {
-  panelBody.innerHTML = '<div class="chat-layout"><div id="messages" role="log" aria-live="polite"></div><form id="chat-form" class="chat-compose"><textarea class="field" id="chat-input" maxlength="12000" rows="1" placeholder="Message Ava..." aria-label="Message Ava" required></textarea><button class="action primary" type="submit">Send</button></form><details class="chat-options"><summary>Voice &amp; chat options</summary><div class="row" id="chat-actions"></div></details></div>';
+  panelBody.innerHTML = '<div class="chat-layout"><div id="messages" role="log" aria-live="polite"></div><form id="chat-form" class="chat-compose"><button class="action" type="button" data-action="attach" aria-label="Attach files">＋</button><textarea class="field" id="chat-input" maxlength="12000" rows="1" placeholder="Message Ava..." aria-label="Message Ava"></textarea><button class="action primary" type="submit">Send</button></form><details class="chat-options"><summary>Voice &amp; chat options</summary><div class="row" id="chat-actions"></div></details></div>';
   for (const record of displayMessages) renderMessage($("#messages"), record);
   $("#chat-actions").append(button("Play last reply", "speak-last"), button("Stop", "stop"), button(muted ? "Unmute" : "Mute", "mute"), button("Clear memory", "clear"));
   const status = document.createElement("small");
@@ -772,6 +866,11 @@ function renderPrompt(name) {
 }
 
 function handleAction(action) {
+  if (action === "attach") { $("#attach-dialog").showModal(); return; }
+  if (action === "pick-files" || action === "pick-folder") {
+    $("#attach-dialog").close(); pickFiles(action === "pick-folder"); return;
+  }
+  if (action === "close-attach") { $("#attach-dialog").close(); return; }
   if (action === "test-speaker") { testSpeaker(); return; }
   if (action === "speak-last") {
     if (muted) { notice("Unmute voice first."); return; }

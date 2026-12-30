@@ -57,11 +57,12 @@ class PublicLimits:
 
             return await self.app(scope, receive, with_cookie)
 
-        if method != 'POST' or path not in ('/api/chat', '/api/transcribe', '/api/speech', '/api/speech/stream'):
+        if method != 'POST' or path not in ('/api/chat', '/api/transcribe', '/api/speech', '/api/speech/stream', '/api/analyze', '/api/files/bundle', '/api/files/generate'):
             return await self.app(scope, receive, send)
         if not visitor:
             return await reject(403, 'Reload Ava to start a session.')
-        limit = 8 * 1024 * 1024 if path == '/api/transcribe' else 64 * 1024
+        limit = (10 * 1024 * 1024 if path in ('/api/transcribe', '/api/analyze') else
+                 3 * 1024 * 1024 if path in ('/api/files/bundle', '/api/files/generate') else 64 * 1024)
         try:
             if int(headers.get(b'content-length', b'0')) > limit:
                 return await reject(413, 'Request is too large.')

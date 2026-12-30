@@ -59,6 +59,10 @@ For macOS or Linux, use `python3 -m venv .venv`, then `.venv/bin/python -m pip i
 
 ## First use
 
+Use **＋** beside the input to attach files or a folder. Ava accepts up to 12 files of 8 MB each. Supported types include images, MP4/WebM video, audio, PDF, DOCX, PPTX, XLSX, text and source code. ZIP archives support text and document files within the displayed size limits. Scanned PDFs without a text layer may need to be uploaded as images. Video analysis samples up to three frames and attempts an audio transcript for MP4/WebM.
+
+Ask Ava to create a file or a website. Completed fenced file blocks show download buttons. Multiple files can be downloaded as a ZIP. PDF, DOCX, PPTX and XLSX downloads are generated from text, slide sections or CSV as appropriate. Code requests are displayed without automatic voice narration.
+
 - Open the **•••** menu for conversation history, voice, tools, settings and privacy information.
 - Click the bottom input to type a message. Replies open in the conversation sheet.
 - Hold the waveform button or hold Space to record. Release to transcribe and send. Allow microphone access when your browser asks. If the permission dialog interrupts the first hold, hold again afterward.

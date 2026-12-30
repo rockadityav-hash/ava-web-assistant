@@ -37,6 +37,8 @@ const context = vm.createContext({
 const root = path.join(__dirname, "..", "static");
 vm.runInContext(fs.readFileSync(path.join(root, "app.js"), "utf8"), context);
 const run = code => vm.runInContext(code, context);
+assert.equal(run('generatedFiles("~~~").length'), 0);
+assert.equal(run('generatedFiles(String.fromCharCode(96).repeat(3) + "html filename=index.html\\n<h1>Hello</h1>\\n" + String.fromCharCode(96).repeat(3))[0].name'), "index.html");
 assert.equal(run('splitSentences("Hello. Next", false).sentences[0]'), "Hello.");
 assert.equal(run('splitSentences("Hello. Next", true).sentences[1]'), "Next");
 assert.equal(run('splitSentences("Here is a useful first clause, followed by more", false, true).sentences[0]'), "Here is a useful first clause,");

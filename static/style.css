@@ -180,6 +180,15 @@ code { color: #a6d8ff; overflow-wrap: anywhere; }
 .chat-options summary { cursor: pointer; width: fit-content; padding: .2rem 0; }
 .chat-options .row { margin-top: .45rem; }
 .chat-compose textarea { min-height: 44px; max-height: 120px; resize: vertical; }
+.attach-button { flex: none; width: 34px; height: 34px; border: 0; border-radius: 50%; background: #89bff52b; font-size: 1.35rem; }
+#ask-form { padding-left: .5rem; }
+#attach-dialog { max-width: min(420px, 92vw); color: #e9f3ff; background: #102337; border: 1px solid var(--line); border-radius: 18px; padding: 1.2rem; }
+#attach-dialog::backdrop { background: #0009; }
+#attach-dialog p, #attach-dialog small { color: var(--muted); line-height: 1.45; }
+#attachment-bar { position: fixed; z-index: 7; bottom: max(7rem, 14dvh); left: 50%; transform: translateX(-50%); width: min(620px, 94%); display: flex; flex-wrap: wrap; gap: .35rem; }
+#attachment-bar button { max-width: 100%; overflow: hidden; text-overflow: ellipsis; border: 1px solid var(--line); background: #193551; border-radius: 20px; padding: .3rem .65rem; font-size: .8rem; }
+.file-downloads { margin: .5rem 0; white-space: normal; }
+body:has(#panel:not([hidden])) #attachment-bar { bottom: max(9rem, 18dvh); }
 @media (max-height: 500px) {
   .orb { width: 140px; }
   .hero { padding: 0; }

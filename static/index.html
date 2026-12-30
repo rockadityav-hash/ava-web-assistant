@@ -71,6 +71,7 @@
     </section>
     <footer class="composer-wrap">
       <form id="ask-form" aria-label="Ask Ava">
+        <button type="button" class="attach-button" data-action="attach" aria-label="Attach files">＋</button>
         <input id="ask" maxlength="12000" autocomplete="off" placeholder="Ask anything..." aria-label="Ask Ava anything">
         <button id="send" type="submit" aria-label="Send message" title="Send message">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 11 18-8-7 18-3-7-8-3Zm8 3L21 3"/></svg>
@@ -80,6 +81,19 @@
         </button>
       </form>
     </footer>
+    <input id="file-picker" type="file" multiple hidden>
+    <input id="folder-picker" type="file" webkitdirectory multiple hidden>
+    <div id="attachment-bar" hidden></div>
+    <dialog id="attach-dialog">
+      <h2>Attach media or files</h2>
+      <p>File contents, images, sampled video frames and audio may be sent to Groq to answer your question.</p>
+      <div class="row">
+        <button class="action" data-action="pick-files">Choose files</button>
+        <button class="action" data-action="pick-folder">Choose folder</button>
+        <button class="action" data-action="close-attach">Cancel</button>
+      </div>
+      <small>Up to 12 files, 8 MB each. ZIP archives support text and source files.</small>
+    </dialog>
     <div id="panel-backdrop" hidden></div>
     <section id="panel" hidden aria-label="Ava conversation panel" role="dialog" aria-modal="true">
       <div class="sheet-handle" aria-hidden="true"></div>
