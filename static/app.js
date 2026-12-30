@@ -1,4 +1,4 @@
-/* Ava's local interface. Credentials are never handled here. */
+/* Ava's interface. Credentials are never handled here. */
 const $ = (selector) => document.querySelector(selector);
 const stage = $("#stage");
 const panel = $("#panel");
@@ -19,55 +19,9 @@ let conversationHistory = [], displayMessages = [], timers = new Map(), pendingA
 let unlocked = false;
 let speakerTest = null;
 
-function place(element, z) {
-  Object.assign(element.style, {left: z.x + "%", top: z.y + "%", width: z.w + "%", height: z.h + "%"});
-}
-function zoneElement(name, z) {
-  const el = document.createElement("div");
-  el.className = "zone " + z.kind;
-  el.dataset.zone = name;
-  place(el, z);
-  $("#layers").append(el);
-  return el;
-}
-for (const [name, z] of Object.entries(AVA_ZONES)) {
-  if (z.kind) {
-    const el = zoneElement(name, z);
-    if (z.kind === "particles") {
-      for (let i = 0; i < 13; i++) {
-        const p = document.createElement("i");
-        p.className = "particle";
-        Object.assign(p.style, {left: ((i * 37 + 7) % 97) + "%", top: ((i * 23 + 11) % 89) + "%", animationDelay: (-i * .6) + "s"});
-        el.append(p);
-      }
-    }
-    if (z.kind === "waveform") {
-      for (let i = 0; i < 5; i++) {
-        const bar = document.createElement("i");
-        bar.className = "audio-bar";
-        bar.style.setProperty("--bar", String([.55,.85,1,.75,.5][i]));
-        el.append(bar);
-      }
-    }
-  } else if (labels[name]) {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "hotspot";
-    button.dataset.action = name;
-    button.dataset.zone = name;
-    button.setAttribute("aria-label", labels[name]);
-    button.title = labels[name];
-    place(button, z);
-    $("#controls").append(button);
-  }
-}
-for (const [id, key] of [["#greeting","greeting"],["#status-label","status"],["#ask","input"],["#send","send"]]) {
-  const el = $(id);
-  el.classList.add("placed");
-  el.dataset.zone = key;
-  place(el, AVA_ZONES[key]);
-}
-$("#ask").placeholder = "Ask Ava anything...";
+$("#ask").addEventListener("input", () => {
+  $("#ask-form").classList.toggle("filled", Boolean($("#ask").value.trim()));
+});
 
 function setState(next) {
   state = next;
@@ -90,11 +44,7 @@ function renderStatus() {
   box.append(title, sub);
 }
 function greet() {
-  const hour = new Date().getHours();
-  const greeting = hour < 12 ? "Good Morning" : hour < 18 ? "Good Afternoon" : "Good Evening";
-  const name = document.createElement("strong");
-  name.textContent = config.user_title + "!";
-  $("#greeting").replaceChildren(document.createTextNode(greeting + ", "), name);
+  $("#greeting").textContent = "Hello " + config.user_title;
 }
 function notice(message, actionLabel, action) {
   const box = $("#notice");
@@ -134,7 +84,7 @@ async function request(url, options = {}) {
     return res;
   } catch (e) {
     if (e.name === "AbortError") throw e;
-    if (e instanceof TypeError) throw new Error("Cannot reach Ava's local server. Check that it is running.");
+    if (e instanceof TypeError) throw new Error("Cannot reach Ava. Check your connection and try again.");
     throw e;
   }
 }
@@ -366,14 +316,48 @@ function splitSentences(buffer, final = false, fastStart = false) {
   if (final && buffer.trim()) { sentences.push(buffer.trim()); buffer = ""; }
   return {sentences, buffer};
 }
+function inlineText(parent, text) {
+  const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+  for (const part of parts) {
+    if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
+      const strong = document.createElement("strong");
+      strong.textContent = part.slice(2, -2); parent.append(strong);
+    } else if (part.startsWith("`") && part.endsWith("`") && part.length > 2) {
+      const code = document.createElement("code");
+      code.textContent = part.slice(1, -1); parent.append(code);
+    } else parent.append(document.createTextNode(part));
+  }
+}
+function formatReply(node, text) {
+  node.replaceChildren();
+  let code = null;
+  for (const line of text.split("\n")) {
+    if (line.trim().startsWith("```")) {
+      if (code) { code = null; continue; }
+      const pre = document.createElement("pre");
+      code = document.createElement("code"); pre.append(code); node.append(pre); continue;
+    }
+    if (code) { code.append(document.createTextNode(line + "\n")); continue; }
+    if (!line.trim()) continue;
+    const heading = line.match(/^\s*#{1,6}\s+(.+)/);
+    const bullet = line.match(/^\s*(?:[-*]|\d+\.)\s+(.+)/);
+    const row = document.createElement(heading ? "h3" : "p");
+    row.className = bullet ? "reply-bullet" : "reply-line";
+    if (bullet) row.append(document.createTextNode("• "));
+    inlineText(row, heading ? heading[1] : bullet ? bullet[1] : line);
+    node.append(row);
+  }
+}
 function renderMessage(list, record) {
   const {role, text} = record;
   const item = document.createElement("div");
   item.className = "message " + role;
   const label = document.createElement("b");
   label.textContent = role === "user" ? "You" : "Ava";
-  const content = document.createElement("span");
-  content.textContent = text;
+  const content = document.createElement("div");
+  content.className = "message-content";
+  if (role === "assistant") formatReply(content, text);
+  else content.textContent = text;
   item.append(label, content);
   list.append(item);
   list.scrollTop = list.scrollHeight;
@@ -429,7 +413,7 @@ async function sendMessage(raw) {
     if (event.type === "delta") {
       turn.text += event.text;
       output.text = turn.text;
-      if (output.node) output.node.textContent = turn.text;
+      if (output.node) formatReply(output.node, turn.text);
       scrollMessages();
       buffer += event.text;
       const parts = splitSentences(buffer, false, !turn.sentSpeech);
@@ -641,6 +625,8 @@ function openPanel(name) {
   if (currentPanel === name && !panel.hidden) return;
   cleanupSpeakerTest();
   currentPanel = name;
+  $("#menu").open = false;
+  $("#panel-backdrop").hidden = false;
   panel.hidden = false;
   $("#panel-title").textContent = labels[name] || name;
   panelBody.replaceChildren();
@@ -653,9 +639,11 @@ function openPanel(name) {
   else if (name === "search") renderSearch();
   else if (name === "summarize" || name === "code" || name === "study") renderPrompt(name);
 }
-function closePanel() { cleanupSpeakerTest(); panel.hidden = true; currentPanel = ""; }
+function closePanel() {
+  cleanupSpeakerTest(); panel.hidden = true; $("#panel-backdrop").hidden = true; currentPanel = "";
+}
 function renderChat() {
-  panelBody.innerHTML = '<div class="chat-layout"><div id="messages" role="log" aria-live="polite"></div><form id="chat-form" class="chat-compose"><textarea class="field" id="chat-input" maxlength="12000" rows="2" placeholder="Message Ava..." aria-label="Message Ava" required></textarea><button class="action primary" type="submit">Send</button></form><div class="row" id="chat-actions"></div></div>';
+  panelBody.innerHTML = '<div class="chat-layout"><div id="messages" role="log" aria-live="polite"></div><form id="chat-form" class="chat-compose"><textarea class="field" id="chat-input" maxlength="12000" rows="1" placeholder="Message Ava..." aria-label="Message Ava" required></textarea><button class="action primary" type="submit">Send</button></form><details class="chat-options"><summary>Voice &amp; chat options</summary><div class="row" id="chat-actions"></div></details></div>';
   for (const record of displayMessages) renderMessage($("#messages"), record);
   $("#chat-actions").append(button("Play last reply", "speak-last"), button("Stop", "stop"), button(muted ? "Unmute" : "Mute", "mute"), button("Clear memory", "clear"));
   const status = document.createElement("small");
@@ -834,12 +822,14 @@ function handleAction(action) {
 document.addEventListener("click", e => {
   const target = e.target.closest("[data-action]");
   if (target && target.dataset.action !== "talk") handleAction(target.dataset.action);
+  if (!e.target.closest("#menu")) $("#menu").open = false;
 });
 $("#close-panel").addEventListener("click", closePanel);
+$("#panel-backdrop").addEventListener("click", closePanel);
 $("#ask-form").addEventListener("submit", e => {
   e.preventDefault();
   const input = $("#ask"), value = input.value;
-  input.value = ""; sendMessage(value);
+  input.value = ""; $("#ask-form").classList.remove("filled"); sendMessage(value);
 });
 let talkPointer = null, spaceHeld = false;
 document.addEventListener("pointerdown", e => {
@@ -860,9 +850,6 @@ document.addEventListener("pointercancel", e => {
 document.addEventListener("keydown", e => {
   const editing = e.target.matches("input, textarea, [contenteditable=true]");
   if (e.key === "Escape") { haltAll(); closePanel(); return; }
-  if (!editing && !e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === "d" && !e.repeat) {
-    stage.classList.toggle("debug"); notice(stage.classList.contains("debug") ? "Alignment zones shown." : "Alignment zones hidden."); return;
-  }
   if (e.code === "Space" && !editing && !e.ctrlKey && !e.metaKey && !e.altKey &&
       (!e.target.closest("button") || e.target.closest('[data-action="talk"]'))) {
     e.preventDefault();
@@ -889,7 +876,6 @@ async function boot() {
   setTimeout(() => {
     if (state !== "boot") return;
     setState("idle");
-    if (config.voice_configured && config.groq_configured) speakLocal("Ava online, " + config.user_title + ".");
   }, 950);
 }
 boot();

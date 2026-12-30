@@ -35,7 +35,6 @@ const context = vm.createContext({
   })})
 });
 const root = path.join(__dirname, "..", "static");
-vm.runInContext(fs.readFileSync(path.join(root, "zones.js"), "utf8"), context);
 vm.runInContext(fs.readFileSync(path.join(root, "app.js"), "utf8"), context);
 const run = code => vm.runInContext(code, context);
 assert.equal(run('splitSentences("Hello. Next", false).sentences[0]'), "Hello.");

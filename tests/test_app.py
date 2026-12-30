@@ -22,9 +22,9 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
     async def test_dashboard_and_status(self):
         page = await self.client.get("/")
         self.assertEqual(page.status_code, 200)
-        self.assertIn("ava-dashboard.png", page.text)
-        image = await self.client.get("/static/ava-dashboard.png")
-        self.assertEqual(image.status_code, 200)
+        self.assertIn("orb-art", page.text)
+        stylesheet = await self.client.get("/static/style.css")
+        self.assertEqual(stylesheet.status_code, 200)
         status = await self.client.get("/api/status")
         self.assertEqual(set(status.json()), {"groq_configured", "voice_configured", "user_title", "public_mode"})
         self.assertEqual(status.headers["cache-control"], "no-store")

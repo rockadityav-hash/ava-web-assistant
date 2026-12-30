@@ -2,38 +2,95 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#07080d">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#03080f">
   <title>Ava Assistant</title>
   <link rel="stylesheet" href="/static/style.css">
-  <script defer src="/static/zones.js"></script>
   <script defer src="/static/app.js"></script>
 </head>
 <body>
-  <main id="stage" aria-label="Ava assistant dashboard" data-state="boot">
-    <img id="reference" src="/static/ava-dashboard.png" alt="" draggable="false">
-    <div id="layers" aria-hidden="true"></div>
-    <div id="controls"></div>
-    <form id="ask-form" aria-label="Ask Ava">
-      <input id="ask" maxlength="12000" autocomplete="off" aria-label="Ask Ava anything">
-      <button id="send" type="submit" aria-label="Send message"></button>
-    </form>
-    <div id="greeting" aria-hidden="true"></div>
-    <div id="status-label" aria-hidden="true"></div>
-    <section id="panel" hidden aria-label="Ava workspace">
+  <main id="stage" aria-label="Ava assistant" data-state="boot">
+    <header class="topbar">
+      <button class="brand" data-action="home" aria-label="Ava home">
+        <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M4 25 15 6 27 25M9 25l7-5"/></svg>
+        <span>AVA</span>
+      </button>
+      <div id="status-label" role="status" aria-live="polite"></div>
+      <details id="menu">
+        <summary aria-label="Open menu" title="Open menu"><span aria-hidden="true">•••</span></summary>
+        <nav aria-label="Assistant menu">
+          <button data-action="chat">Conversation</button>
+          <button data-action="voice">Voice</button>
+          <button data-action="tools">Tools</button>
+          <button data-action="settings">Settings</button>
+          <button data-action="about">About &amp; privacy</button>
+        </nav>
+      </details>
+    </header>
+    <section class="hero" aria-label="Ava home">
+      <div class="orb" aria-hidden="true">
+        <svg viewBox="40 40 280 280" class="orb-art">
+          <defs>
+            <radialGradient id="orbBody" cx="36%" cy="26%" r="78%">
+              <stop offset="0" stop-color="#10355b"/><stop offset=".48" stop-color="#06172f"/>
+              <stop offset=".83" stop-color="#041329"/><stop offset="1" stop-color="#12385f"/>
+            </radialGradient>
+            <linearGradient id="ribbon" x1="0" y1="1" x2="1" y2="0">
+              <stop stop-color="#2448b6" stop-opacity=".1"/><stop offset=".27" stop-color="#2379fc"/>
+              <stop offset=".52" stop-color="#8df2ff"/><stop offset=".66" stop-color="#e3fcff"/>
+              <stop offset=".8" stop-color="#4c9dff"/><stop offset="1" stop-color="#7656ff" stop-opacity=".2"/>
+            </linearGradient>
+            <linearGradient id="veil" x1="0" y1="0" x2="1" y2="1">
+              <stop stop-color="#4dcaff" stop-opacity=".6"/><stop offset=".5" stop-color="#1255bb" stop-opacity=".04"/>
+              <stop offset="1" stop-color="#568cff" stop-opacity=".35"/>
+            </linearGradient>
+            <filter id="softGlow" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="7"/></filter>
+            <filter id="lineGlow" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="2.5"/></filter>
+            <clipPath id="orbClip"><circle cx="180" cy="180" r="104"/></clipPath>
+          </defs>
+          <circle cx="180" cy="180" r="102" fill="#0877ff" opacity=".38" filter="url(#softGlow)"/>
+          <circle cx="180" cy="180" r="104" fill="url(#orbBody)"/>
+          <g clip-path="url(#orbClip)">
+            <g class="orb-spin">
+              <path d="M67 200 C102 124 143 98 202 79 C157 108 126 152 116 199 C106 245 129 274 161 289 C107 263 89 231 102 193 C111 162 136 132 156 114 C112 145 90 172 67 200Z" fill="url(#veil)"/>
+              <path d="M85 225 C104 168 145 130 209 112 C245 103 270 120 289 143 C262 122 229 125 199 137 C146 157 113 187 85 225Z" fill="url(#veil)"/>
+              <path d="M76 218 C107 165 153 132 209 115 C244 104 269 117 286 139" fill="none" stroke="#2384ff" stroke-width="9" filter="url(#lineGlow)"/>
+              <path d="M76 218 C107 165 153 132 209 115 C244 104 269 117 286 139" fill="none" stroke="url(#ribbon)" stroke-width="3.1"/>
+              <path d="M84 234 C118 190 161 163 211 150 C251 139 275 146 290 165" fill="none" stroke="url(#ribbon)" stroke-width="1.5" opacity=".7"/>
+              <path d="M110 267 C157 269 221 250 252 220 C277 197 279 167 270 145" fill="none" stroke="#546aff" stroke-width="7" filter="url(#lineGlow)"/>
+              <path d="M110 267 C157 269 221 250 252 220 C277 197 279 167 270 145" fill="none" stroke="url(#ribbon)" stroke-width="2.5"/>
+            </g>
+          </g>
+          <circle cx="180" cy="180" r="103" fill="none" stroke="url(#ribbon)" stroke-width="1.4" opacity=".8"/>
+        </svg>
+      </div>
+      <div class="hero-copy">
+        <p id="greeting">Hello Boss</p>
+        <h1>How can I help<br>you today?</h1>
+      </div>
+    </section>
+    <footer class="composer-wrap">
+      <form id="ask-form" aria-label="Ask Ava">
+        <input id="ask" maxlength="12000" autocomplete="off" placeholder="Ask anything..." aria-label="Ask Ava anything">
+        <button id="send" type="submit" aria-label="Send message" title="Send message">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 11 18-8-7 18-3-7-8-3Zm8 3L21 3"/></svg>
+        </button>
+        <button id="talk" type="button" data-action="talk" aria-label="Hold to talk" title="Hold to talk">
+          <svg viewBox="0 0 30 24" aria-hidden="true"><path d="M3 10v4m5-8v12m5-16v20m5-15v10m5-13v12m5-6v4"/></svg>
+        </button>
+      </form>
+    </footer>
+    <div id="panel-backdrop" hidden></div>
+    <section id="panel" hidden aria-label="Ava conversation panel" role="dialog" aria-modal="true">
+      <div class="sheet-handle" aria-hidden="true"></div>
       <header class="panel-header">
-        <div><span class="eyebrow">AVA / WORKSPACE</span><h1 id="panel-title">Chat</h1></div>
+        <h2 id="panel-title">Chat</h2>
         <button id="close-panel" class="icon-button" type="button" aria-label="Close panel">×</button>
       </header>
       <div id="panel-body"></div>
     </section>
     <div id="notice" role="status" aria-live="polite" hidden></div>
   </main>
-  <nav id="mobile-actions" aria-label="Dashboard controls">
-    <button data-action="home">Home</button><button data-action="chat">Chat</button>
-    <button data-action="talk">Hold to talk</button><button data-action="tools">Tools</button>
-    <button data-action="settings">Settings</button>
-  </nav>
   <audio id="player" preload="auto"></audio>
 </body>
 </html>

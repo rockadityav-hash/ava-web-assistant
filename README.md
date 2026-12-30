@@ -1,6 +1,12 @@
-# Ava local assistant
+# Ava assistant
 
-A voice and text assistant with a photo-based dashboard, Groq chat and transcription, and Fish Audio speech. The original image is included at `static/ava-dashboard.png`. It is displayed in its original aspect ratio with transparent hit areas and animated overlays.
+A responsive voice and text assistant with an animated blue orb, a conversation sheet, Groq chat and transcription, and Fish Audio speech. The interface is built with HTML, CSS and SVG.
+
+## Hosted on Render
+
+The web service runs `uvicorn app:app --host 0.0.0.0 --port $PORT --no-proxy-headers` after installing `requirements.txt`. Render sets the public hostname automatically. Add the provider keys and voice ID in the service's Environment settings. For an additional custom domain, set `AVA_PUBLIC_HOSTS` to the comma-separated hostnames.
+
+Public mode limits requests and speech characters in memory. The defaults are 300 requests and 50,000 speech characters per UTC day. Limits reset when the process restarts and apply per instance. Set `AVA_DAILY_REQUEST_LIMIT` and `AVA_DAILY_SPEECH_CHAR_LIMIT` to adjust them. Provider-side billing limits are recommended for production.
 
 ## Requirements
 
@@ -53,14 +59,14 @@ For macOS or Linux, use `python3 -m venv .venv`, then `.venv/bin/python -m pip i
 
 ## First use
 
-- Open **Settings** to see whether the required fields are configured. This status checks presence, and a real request verifies the credentials.
-- Click the bottom input to type a message, or open **Chat** for captions and controls.
+- Open the **•••** menu for conversation history, voice, tools, settings and privacy information.
+- Click the bottom input to type a message. Replies open in the conversation sheet.
 - Hold the waveform button or hold Space to record. Release to transcribe and send. Allow microphone access when your browser asks. If the permission dialog interrupts the first hold, hold again afterward.
 - Press the talk button while Ava is speaking to interrupt. Use **Stop** to cancel output, **Mute** to silence future speech, and **Clear memory** to clear the current conversation.
-- Browser autoplay rules may block the boot greeting. Use the **Play voice** button if prompted. A click may also be needed before audio can play.
+- Browser autoplay rules may require a click before audio can play. Use **Play voice** if prompted.
 - Ask “What time is it?”, “What is the date?”, or “Set a timer for 5 minutes.” Timers and clock answers run locally. Timer alerts require the page to remain open and may be delayed when the browser suspends a background tab.
 - The **Tools** panel lists timers and opens a web search in a separate tab. Ava cannot read search results or the current browser page automatically. For “Summarize this page,” paste the text into the provided panel.
-- Press **D** outside a text field to outline the image zones. Press **Escape** to stop output and close the panel.
+- Press **Escape** to stop output and close the panel.
 
 ## How it works
 
@@ -81,10 +87,8 @@ ava-assistant/
   .env.example           Configuration template
   .gitignore             Excludes secrets and local environments
   static/
-    ava-dashboard.png    Original supplied dashboard image
-    index.html           Dashboard and panels
-    style.css            Overlays, animations and responsive layout
-    zones.js             Percentage coordinates for image layers
+    index.html           Home screen and conversation panel
+    style.css            Orb animation and responsive layout
     app.js               Interaction, audio and local tools
   tests/
     test_app.py          Backend tests with simulated provider responses
