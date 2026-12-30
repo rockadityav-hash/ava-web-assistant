@@ -18,6 +18,29 @@ let micPending = false, micGeneration = 0, audioContext, analyser, mediaSource, 
 let conversationHistory = [], displayMessages = [], timers = new Map(), pendingAlerts = [], noticeTimer, errorTimer, noticeAction;
 let unlocked = false;
 let speakerTest = null;
+function voicePreference(key) {
+  try { return localStorage.getItem("ava-" + key) || ""; } catch { return ""; }
+}
+function saveVoicePreference(key, value) {
+  try { localStorage.setItem("ava-" + key, value); } catch { /* Storage may be disabled. */ }
+}
+$("#discard-transcript").addEventListener("click", () => $("#transcript-review").close());
+$("#transcript-review").addEventListener("close", () => {
+  $("#transcript-draft").value = "";
+  if (!active && !recording) setState("idle");
+});
+$("#transcript-form").addEventListener("submit", e => {
+  e.preventDefault();
+  const text = $("#transcript-draft").value.trim();
+  if (!text) return;
+  $("#transcript-review").close();
+  sendMessage(text);
+});
+function reviewTranscript(text) {
+  $("#transcript-draft").value = text;
+  $("#transcript-review").showModal();
+  $("#transcript-draft").focus();
+}
 let attachments = [];
 const pendingPreviews = new Map();
 function mediaKind(file) {
@@ -668,14 +691,18 @@ async function startRecording() {
   const generation = ++micGeneration;
   micPending = true;
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({audio: true});
+    ensureAudio();
+    const deviceId = voicePreference("microphone");
+    const audio = {echoCancellation: true, noiseSuppression: true, autoGainControl: true};
+    if (deviceId) audio.deviceId = {exact: deviceId};
+    const stream = await navigator.mediaDevices.getUserMedia({audio});
     if (generation !== micGeneration) { stream.getTracks().forEach(t => t.stop()); return; }
     micPending = false;
     const type = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus"]
       .find(t => MediaRecorder.isTypeSupported(t));
     if (!type) { stream.getTracks().forEach(t => t.stop()); throw new Error("No supported microphone recording format."); }
     const recorder = new MediaRecorder(stream, {mimeType: type});
-    const session = {recorder, stream, chunks: [], cancelled: false, startedAt: 0};
+    const session = {recorder, stream, chunks: [], cancelled: false, startedAt: 0, speechFrames: 0, meter: null};
     recording = session;
     if (audioContext && analyser) {
       micSource = audioContext.createMediaStreamSource(stream);
@@ -684,13 +711,26 @@ async function startRecording() {
       micAnalyser.fftSize = 256;
       micSource.connect(micAnalyser);
       animateLevel(micAnalyser);
+      const samples = new Float32Array(micAnalyser.fftSize);
+      session.meter = setInterval(() => {
+        micAnalyser.getFloatTimeDomainData(samples);
+        let energy = 0;
+        for (const sample of samples) energy += sample * sample;
+        if (Math.sqrt(energy / samples.length) > 0.006) session.speechFrames++;
+      }, 50);
     }
     recorder.ondataavailable = e => { if (e.data.size) session.chunks.push(e.data); };
     recorder.onstop = async () => {
+      clearInterval(session.meter);
       stream.getTracks().forEach(t => t.stop());
       if (micSource) { micSource.disconnect(); micSource = null; }
       if (recording === session) recording = null;
       if (session.cancelled) return;
+      if (session.meter && audioContext?.state === "running" && session.speechFrames < 3) {
+        setState("idle");
+        notice("Little or no microphone sound detected. Check the microphone in Voice settings and try again.");
+        return;
+      }
       const blob = new Blob(session.chunks, {type: recorder.mimeType});
       if (!blob.size) { setState("idle"); return; }
       setState("thinking");
@@ -700,10 +740,15 @@ async function startRecording() {
       try {
         const form = new FormData();
         form.append("file", blob, "recording");
+          if (voicePreference("language")) form.append("language", voicePreference("language"));
         const res = await request("/api/transcribe", {method: "POST", body: form, signal: controller.signal});
         const data = await res.json();
-        if (!controller.signal.aborted && data.text?.trim()) await sendMessage(data.text);
-        else if (!controller.signal.aborted) { setState("idle"); notice("No speech was detected."); }
+          if (!controller.signal.aborted && data.text?.trim()) {
+            setState("idle");
+            reviewTranscript(data.text);
+          } else if (!controller.signal.aborted) {
+            setState("idle"); notice("No clear speech was detected. Try again or select another microphone in Voice settings.");
+          }
       } catch (error) {
         if (error.name !== "AbortError") showError(error.message);
       } finally {
@@ -718,7 +763,8 @@ async function startRecording() {
     if (generation !== micGeneration) return;
     micPending = false;
     recording = null;
-    const message = error.name === "NotAllowedError" ? "Microphone access was denied. Allow it in browser site settings." :
+      const message = error.name === "OverconstrainedError" ? "Selected microphone is unavailable. Choose another in Voice settings." :
+        error.name === "NotAllowedError" ? "Microphone access was denied. Allow it in browser site settings." :
       error.name === "NotFoundError" ? "No microphone was found." : error.message;
     showError(message);
   }
@@ -868,7 +914,41 @@ function renderTools() {
 }
 function renderVoice() {
   panelBody.className = "stack";
-  panelBody.replaceChildren(card("Push to talk", "Hold Space or hold the microphone on the dashboard. Release to transcribe. Press talk again to interrupt Ava."));
+    panelBody.replaceChildren(card("Push to talk", "Hold Space or the microphone until you finish speaking. Release to review and send the transcript."));
+    const mic = card("Microphone settings", "Detect microphones to choose the input your browser should use.");
+    const select = document.createElement("select");
+    select.className = "field"; select.setAttribute("aria-label", "Microphone");
+    select.append(new Option("System default", ""));
+    const selected = voicePreference("microphone");
+    if (selected) select.append(new Option("Previously selected microphone", selected, true, true));
+    select.addEventListener("change", () => saveVoicePreference("microphone", select.value));
+    const detect = document.createElement("button");
+    detect.type = "button"; detect.className = "action"; detect.textContent = "Detect microphones";
+    const micStatus = document.createElement("small"); micStatus.setAttribute("role", "status");
+    detect.addEventListener("click", async () => {
+      if (!navigator.mediaDevices?.getUserMedia) { micStatus.textContent = "Microphone requires HTTPS and browser support."; return; }
+      detect.disabled = true;
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({audio: true});
+        stream.getTracks().forEach(track => track.stop());
+        const devices = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === "audioinput" && d.deviceId);
+        select.replaceChildren(new Option("System default", ""));
+        for (const [i, device] of devices.entries()) select.append(new Option(device.label || "Microphone " + (i + 1), device.deviceId));
+        select.value = devices.some(d => d.deviceId === selected) ? selected : "";
+        saveVoicePreference("microphone", select.value);
+        micStatus.textContent = devices.length + " microphone input(s) found.";
+      } catch { micStatus.textContent = "Allow microphone access in browser site settings and try again."; }
+      finally { detect.disabled = false; }
+    });
+    const language = document.createElement("select");
+    language.className = "field"; language.setAttribute("aria-label", "Speech language");
+    for (const [value, label] of [["", "Auto-detect language"], ["en", "English"], ["hi", "Hindi"], ["es", "Spanish"], ["fr", "French"], ["de", "German"], ["ar", "Arabic"]]) {
+      language.append(new Option(label, value));
+    }
+    language.value = voicePreference("language");
+    language.addEventListener("change", () => saveVoicePreference("language", language.value));
+    mic.append(select, detect, micStatus, paragraph("Speech language"), language);
+    panelBody.append(mic);
   const row = document.createElement("div"); row.className = "row";
   const talk = button("Hold to talk", "talk", "action primary");
   row.append(talk, button("Stop", "stop"), button(muted ? "Unmute" : "Mute", "mute"));

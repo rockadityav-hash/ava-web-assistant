@@ -88,6 +88,17 @@
         <button id="close-media-preview" class="action" type="button">Close preview</button>
         <div id="media-preview-body"></div>
       </dialog>
+      <dialog id="transcript-review" aria-labelledby="transcript-title">
+        <form id="transcript-form">
+          <h2 id="transcript-title">Review what Ava heard</h2>
+          <p id="transcript-hint">Edit the transcript if needed, then send it.</p>
+          <textarea id="transcript-draft" class="field" rows="4" maxlength="12000" aria-label="Transcribed speech" required></textarea>
+          <div class="row">
+            <button class="action primary" type="submit">Send to Ava</button>
+            <button class="action" id="discard-transcript" type="button">Discard</button>
+          </div>
+        </form>
+      </dialog>
     <dialog id="attach-dialog">
       <h2>Attach media or files</h2>
       <p>File contents, images, sampled video frames and audio may be sent to Groq to answer your question.</p>

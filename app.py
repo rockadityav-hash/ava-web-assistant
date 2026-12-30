@@ -120,6 +120,16 @@ def fail_provider(response: httpx.Response, provider: str):
         raise HTTPException(502, provider_error(response.status_code, provider))
 
 
+def parse_transcription(data: dict):
+    """Flag likely silence without discarding short, genuine utterances by wording."""
+    segments = data.get("segments") or []
+    uncertain = bool(segments) and all(
+        float(s.get("no_speech_prob", 0)) > 0.6 and float(s.get("avg_logprob", 0)) < -1
+        for s in segments
+    )
+    return {"text": "" if uncertain else (data.get("text") or "").strip(), "uncertain": uncertain}
+
+
 @app.get("/")
 async def index():
     return FileResponse(ROOT / "static" / "index.html")
@@ -200,7 +210,7 @@ async def chat(body: ChatRequest):
 
 
 @app.post("/api/transcribe")
-async def transcribe(file: UploadFile = File(...)):
+async def transcribe(file: UploadFile = File(...), language: str = Form(default="")):
     if not GROQ_KEY or not STT_MODEL:
         raise HTTPException(503, "Add your Groq key and speech model to .env, then restart.")
     audio = await file.read(MAX_AUDIO + 1)
@@ -213,17 +223,20 @@ async def transcribe(file: UploadFile = File(...)):
            "audio/wav": "wav", "audio/mpeg": "mp3"}.get(mime)
     if not ext:
         raise HTTPException(400, "This browser's recording format is unsupported.")
+    if language and (len(language) != 2 or not language.isascii() or not language.isalpha()):
+        raise HTTPException(400, "Invalid speech language.")
     try:
         async with httpx.AsyncClient(timeout=90) as client:
             response = await client.post(
                 "https://api.groq.com/openai/v1/audio/transcriptions",
                 headers={"Authorization": f"Bearer {GROQ_KEY}"},
-                data={"model": STT_MODEL, "response_format": "json"},
+                data={"model": STT_MODEL, "response_format": "verbose_json", "temperature": "0",
+                      **({"language": language.lower()} if language else {})},
                 files={"file": (f"recording.{ext}", audio, mime)},
             )
         if not response.is_success:
             raise HTTPException(502, groq_error(response, "transcription"))
-        return {"text": response.json()["text"]}
+        return parse_transcription(response.json())
     except (httpx.HTTPError, ValueError, KeyError):
         raise HTTPException(502, "Could not reach Groq or read the transcription.") from None
 
