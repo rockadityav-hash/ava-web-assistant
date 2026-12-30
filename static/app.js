@@ -19,6 +19,60 @@ let conversationHistory = [], displayMessages = [], timers = new Map(), pendingA
 let unlocked = false;
 let speakerTest = null;
 let attachments = [];
+const pendingPreviews = new Map();
+function mediaKind(file) {
+  const name = file.name.toLowerCase();
+  if (/\.(png|jpe?g|webp|gif|avif|bmp)$/.test(name)) return "image";
+  if (/\.(mp4|webm|mov|mkv|m4v|ogv)$/.test(name)) return "video";
+  return "";
+}
+function previewFor(file) {
+  const kind = mediaKind(file);
+  if (!kind) return null;
+  if (!pendingPreviews.has(file)) {
+    pendingPreviews.set(file, {kind, name: file.name, url: URL.createObjectURL(file)});
+  }
+  return pendingPreviews.get(file);
+}
+function openMediaPreview(preview) {
+  const body = $("#media-preview-body");
+  const media = document.createElement(preview.kind === "image" ? "img" : "video");
+  media.src = preview.url;
+  if (preview.kind === "image") media.alt = preview.name;
+  else { media.controls = true; media.playsInline = true; }
+  body.replaceChildren(media);
+  $("#media-preview").showModal();
+}
+function appendMediaPreview(container, preview, compact = false) {
+  const figure = document.createElement("figure");
+  figure.className = "media-attachment";
+  if (preview.kind === "image") {
+    const button = document.createElement("button");
+    button.type = "button"; button.className = "media-expand";
+    button.setAttribute("aria-label", "Enlarge " + preview.name);
+    const image = document.createElement("img");
+    image.src = preview.url; image.alt = preview.name;
+    button.append(image);
+    button.addEventListener("click", () => openMediaPreview(preview));
+    figure.append(button);
+  } else {
+    const video = document.createElement("video");
+    video.src = preview.url; video.preload = "metadata"; video.playsInline = true;
+    video.controls = true;
+    figure.append(video);
+  }
+  const caption = document.createElement("figcaption");
+  caption.textContent = preview.name;
+  figure.append(caption);
+  container.append(figure);
+}
+$("#close-media-preview").addEventListener("click", () => $("#media-preview").close());
+$("#media-preview").addEventListener("close", () => $("#media-preview-body").replaceChildren());
+function placeAttachmentBar() {
+  const bar = $("#attachment-bar");
+  const target = currentPanel === "chat" ? $("#chat-form") : $("#ask-form");
+  if (target) target.before(bar);
+}
 function pickFiles(folder = false) {
   $(folder ? "#folder-picker" : "#file-picker").click();
 }
@@ -26,12 +80,22 @@ function showAttachments() {
   const bar = $("#attachment-bar");
   bar.replaceChildren();
   bar.hidden = !attachments.length;
+  $("#ask-form").classList.toggle("filled", Boolean(attachments.length || $("#ask").value.trim()));
   for (const file of attachments) {
+    const entry = document.createElement("div");
+    entry.className = "pending-attachment";
+    const preview = previewFor(file);
+    if (preview) appendMediaPreview(entry, preview, true);
     const chip = document.createElement("button");
-    chip.type = "button"; chip.textContent = file.name + " ×";
+    chip.type = "button"; chip.className = "remove-attachment";
+    chip.textContent = preview ? "Remove ×" : file.name + " ×";
     chip.setAttribute("aria-label", "Remove " + file.name);
-    chip.addEventListener("click", () => { attachments = attachments.filter(f => f !== file); showAttachments(); });
-    bar.append(chip);
+    chip.addEventListener("click", () => {
+      const item = pendingPreviews.get(file);
+      if (item) { URL.revokeObjectURL(item.url); pendingPreviews.delete(file); }
+      attachments = attachments.filter(f => f !== file); showAttachments();
+    });
+    entry.append(chip); bar.append(entry);
   }
 }
 for (const id of ["#file-picker", "#folder-picker"]) {
@@ -105,7 +169,7 @@ function addDownloads(node, text) {
 }
 
 $("#ask").addEventListener("input", () => {
-  $("#ask-form").classList.toggle("filled", Boolean($("#ask").value.trim()));
+  $("#ask-form").classList.toggle("filled", Boolean(attachments.length || $("#ask").value.trim()));
 });
 
 function setState(next) {
@@ -446,12 +510,18 @@ function renderMessage(list, record) {
   else content.textContent = text;
   if (role === "assistant") addDownloads(content, text);
   item.append(label, content);
+    if (record.previews?.length) {
+      const gallery = document.createElement("div");
+      gallery.className = "message-media";
+      for (const preview of record.previews) appendMediaPreview(gallery, preview);
+      item.append(gallery);
+    }
   list.append(item);
   list.scrollTop = list.scrollHeight;
   record.node = content;
 }
-function addMessage(role, text = "") {
-  const record = {role, text, node: null};
+function addMessage(role, text = "", previews = []) {
+    const record = {role, text, previews, node: null};
   displayMessages.push(record);
   const list = $("#messages");
   if (list) renderMessage(list, record);
@@ -474,7 +544,13 @@ async function sendMessage(raw) {
   if (recording || micPending) cancelRecording();
   stopTurn();
   openPanel("chat");
-  addMessage("user", text + (files.length ? "\n📎 " + files.map(f => f.name).join(", ") : ""));
+    if (files.length && !config.groq_configured) {
+      notice("Configure Groq to analyze attachments.", "Setup", () => openPanel("settings"));
+      return;
+    }
+    const previews = files.map(previewFor).filter(Boolean);
+    const otherFiles = files.filter(file => !mediaKind(file));
+    addMessage("user", text + (otherFiles.length ? "\n📎 " + otherFiles.map(f => f.name).join(", ") : ""), previews);
   const local = files.length ? null : localCommand(text);
   if (local) {
     rememberUser(text);
@@ -488,7 +564,8 @@ async function sendMessage(raw) {
     notice("Configure Groq to enable AI chat.", "Setup", () => openPanel("settings"));
     return;
   }
-  attachments = []; showAttachments();
+    for (const file of files) pendingPreviews.delete(file);
+    attachments = []; showAttachments();
   const output = addMessage("assistant");
   const turn = newTurn();
   turn.suppressVoice = /\b(code|coding|html|javascript|typescript|python|css|website|source files|program|script)\b/i.test(text);
@@ -733,6 +810,7 @@ function openPanel(name) {
   if (currentPanel === name && !panel.hidden) return;
   cleanupSpeakerTest();
   currentPanel = name;
+    placeAttachmentBar();
   $("#menu").open = false;
   $("#panel-backdrop").hidden = false;
   panel.hidden = false;
@@ -749,10 +827,12 @@ function openPanel(name) {
 }
 function closePanel() {
   cleanupSpeakerTest(); panel.hidden = true; $("#panel-backdrop").hidden = true; currentPanel = "";
+  placeAttachmentBar();
 }
 function renderChat() {
   panelBody.innerHTML = '<div class="chat-layout"><div id="messages" role="log" aria-live="polite"></div><form id="chat-form" class="chat-compose"><button class="action" type="button" data-action="attach" aria-label="Attach files">＋</button><textarea class="field" id="chat-input" maxlength="12000" rows="1" placeholder="Message Ava..." aria-label="Message Ava"></textarea><button class="action primary" type="submit">Send</button></form><details class="chat-options"><summary>Voice &amp; chat options</summary><div class="row" id="chat-actions"></div></details></div>';
-  for (const record of displayMessages) renderMessage($("#messages"), record);
+    placeAttachmentBar();
+    for (const record of displayMessages) renderMessage($("#messages"), record);
   $("#chat-actions").append(button("Play last reply", "speak-last"), button("Stop", "stop"), button(muted ? "Unmute" : "Mute", "mute"), button("Clear memory", "clear"));
   const status = document.createElement("small");
   status.id = "voice-status";
@@ -923,7 +1003,10 @@ function handleAction(action) {
   }
   if (action === "clear") {
     if (!window.confirm("Clear the conversation memory and captions?")) return;
-    haltAll(); conversationHistory = []; displayMessages = [];
+      haltAll();
+      $("#media-preview-body").replaceChildren();
+      for (const record of displayMessages) for (const preview of record.previews || []) URL.revokeObjectURL(preview.url);
+      conversationHistory = []; displayMessages = [];
     if (currentPanel === "chat") renderChat();
     notice("Conversation memory cleared.");
   }

@@ -185,10 +185,22 @@ code { color: #a6d8ff; overflow-wrap: anywhere; }
 #attach-dialog { max-width: min(420px, 92vw); color: #e9f3ff; background: #102337; border: 1px solid var(--line); border-radius: 18px; padding: 1.2rem; }
 #attach-dialog::backdrop { background: #0009; }
 #attach-dialog p, #attach-dialog small { color: var(--muted); line-height: 1.45; }
-#attachment-bar { position: fixed; z-index: 7; bottom: max(7rem, 14dvh); left: 50%; transform: translateX(-50%); width: min(620px, 94%); display: flex; flex-wrap: wrap; gap: .35rem; }
-#attachment-bar button { max-width: 100%; overflow: hidden; text-overflow: ellipsis; border: 1px solid var(--line); background: #193551; border-radius: 20px; padding: .3rem .65rem; font-size: .8rem; }
+#attachment-bar { display: flex; flex-wrap: wrap; align-items: start; gap: .5rem; max-height: min(25dvh, 220px); overflow: auto; padding: .4rem 0; flex: none; }
+.pending-attachment { display: flex; flex-direction: column; align-items: start; gap: .25rem; min-width: 0; max-width: 150px; }
+.remove-attachment { max-width: 100%; overflow: hidden; text-overflow: ellipsis; border: 1px solid var(--line); background: #193551; border-radius: 20px; padding: .25rem .6rem; font-size: .75rem; }
+.media-attachment { margin: 0; min-width: 0; }
+.media-attachment img, .media-attachment video { display: block; max-width: 100%; border-radius: 10px; background: #07111d; object-fit: contain; }
+.media-attachment img { max-height: 230px; }
+.media-attachment video { width: 320px; max-height: 230px; }
+.media-attachment figcaption { font-size: .75rem; color: #bdd0e2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.media-expand { display: block; border: 0; padding: 0; background: transparent; cursor: zoom-in; }
+.pending-attachment .media-attachment img, .pending-attachment .media-attachment video { max-width: 140px; max-height: 90px; }
+.message-media { display: flex; flex-wrap: wrap; gap: .6rem; margin-top: .5rem; }
+.message-media .media-attachment { max-width: 100%; }
+#media-preview { max-width: min(94vw, 1100px); max-height: 94dvh; padding: .8rem; border: 1px solid var(--line); border-radius: 16px; background: #102337; color: #e9f3ff; }
+#media-preview::backdrop { background: #000b; }
+#media-preview-body img, #media-preview-body video { display: block; max-width: 100%; max-height: 75dvh; margin-top: .5rem; object-fit: contain; }
 .file-downloads { margin: .5rem 0; white-space: normal; }
-body:has(#panel:not([hidden])) #attachment-bar { bottom: max(9rem, 18dvh); }
 @media (max-height: 500px) {
   .orb { width: 140px; }
   .hero { padding: 0; }

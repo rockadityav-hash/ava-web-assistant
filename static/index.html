@@ -70,6 +70,7 @@
       </div>
     </section>
     <footer class="composer-wrap">
+       <div id="attachment-bar" hidden></div>
       <form id="ask-form" aria-label="Ask Ava">
         <button type="button" class="attach-button" data-action="attach" aria-label="Attach files">＋</button>
         <input id="ask" maxlength="12000" autocomplete="off" placeholder="Ask anything..." aria-label="Ask Ava anything">
@@ -83,7 +84,10 @@
     </footer>
     <input id="file-picker" type="file" multiple hidden>
     <input id="folder-picker" type="file" webkitdirectory multiple hidden>
-    <div id="attachment-bar" hidden></div>
+      <dialog id="media-preview" aria-label="Media preview">
+        <button id="close-media-preview" class="action" type="button">Close preview</button>
+        <div id="media-preview-body"></div>
+      </dialog>
     <dialog id="attach-dialog">
       <h2>Attach media or files</h2>
       <p>File contents, images, sampled video frames and audio may be sent to Groq to answer your question.</p>
