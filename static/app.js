@@ -1002,6 +1002,7 @@ async function testSpeaker() {
   } catch (error) {
     if (error.name !== "AbortError" && speakerTest === test) result.textContent = error.message;
   }
+}
 function cleanupMicrophoneTest() {
   const test = microphoneTest;
   if (!test) return;
@@ -1052,7 +1053,6 @@ async function testMicrophoneLocally(result, button) {
         "Microphone access failed. Check browser permissions and your input device.";
     }
   } finally { button.disabled = false; }
-}
 }
 function renderSettings() {
   panelBody.className = "stack";

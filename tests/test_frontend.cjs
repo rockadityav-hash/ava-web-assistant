@@ -13,6 +13,7 @@ class Element {
     this.hidden = true;
   }
   append() {}
+  before() {}
   replaceChildren() {}
   setAttribute() {}
   addEventListener() {}
@@ -29,6 +30,7 @@ const document = {
 };
 const context = vm.createContext({
   document, window: {addEventListener() {}}, crypto: {randomUUID},
+  Option: class Option { constructor(text, value) { this.text = text; this.value = value; } },
   setTimeout() { return 1; }, clearTimeout() {}, cancelAnimationFrame() {},
   fetch: async () => ({ok: true, json: async () => ({
     groq_configured: false, voice_configured: false, user_title: "Boss"
@@ -48,4 +50,10 @@ assert.match(run('localCommand("Set a timer for five minutes")'), /Timer set for
 assert.equal(run("timers.size"), 1);
 assert.match(run('localCommand("Set a timer for 999 hours")'), /between one second and 24 hours/);
 assert.equal(run('localCommand("Explain timers")'), null);
+assert.equal(run('typeof cleanupMicrophoneTest'), "function");
+assert.equal(run('typeof testMicrophoneLocally'), "function");
+run('openPanel("voice")');
+assert.equal(run('currentPanel'), "voice");
+assert.equal(elements.get("#panel").hidden, false);
+run('closePanel()');
 console.log("Frontend logic checks passed.");
