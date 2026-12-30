@@ -19,6 +19,8 @@ let conversationHistory = [], displayMessages = [], timers = new Map(), pendingA
 let unlocked = false;
 let speakerTest = null;
 let microphoneTest = null;
+let browserSpeech = null;
+const BrowserSpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
 function microphoneConstraints() {
   const audio = {echoCancellation: true, noiseSuppression: true, autoGainControl: true};
   const deviceId = voicePreference("microphone");
@@ -211,7 +213,13 @@ function setState(next) {
   }
   renderStatus();
   const recordButton = $("#toggle-recording");
-  if (recordButton) recordButton.textContent = next === "listening" ? "Stop and review" : "Start recording";
+    if (recordButton) recordButton.textContent = next === "listening" ? "Stop and send" : "Start recording";
+    for (const mic of document.querySelectorAll?.('[data-action="talk"]') || []) {
+      mic.setAttribute("aria-pressed", String(next === "listening"));
+      mic.setAttribute("aria-label", next === "listening" ? "Stop recording and send" : "Start recording");
+      mic.title = next === "listening" ? "Tap to send" : "Tap to talk";
+    }
+    $("#ask").placeholder = next === "listening" ? "Listening… tap the mic to send" : "Ask anything...";
 }
 function renderStatus() {
   const names = {boot: "Starting", idle: "Ready", listening: "Listening", thinking: "Thinking", speaking: "Speaking", error: "Attention"};
@@ -221,7 +229,8 @@ function renderStatus() {
   title.textContent = "●  " + names[state];
   title.style.color = state === "error" ? "#ffc476" : "#65dcae";
   const sub = document.createElement("small");
-  sub.textContent = state === "idle" ? (config.groq_configured ? "Ready to assist" : "Setup required") : "Ava is active";
+  sub.textContent = state === "listening" ? "Tap mic to send" :
+    state === "idle" ? (config.groq_configured ? "Ready to assist" : "Setup required") : "Ava is active";
   box.append(title, sub);
 }
 function greet() {
@@ -573,7 +582,7 @@ async function sendMessage(raw) {
   const text = (raw.trim() || (files.length ? "Analyze these files." : "")).slice(0, 12000);
   if (!text) return;
   if (transcribing) { transcribing.abort(); transcribing = null; }
-  if (recording || micPending) cancelRecording();
+  if (recording || micPending || browserSpeech) cancelRecording();
   stopTurn();
   openPanel("chat");
     if (files.length && !config.groq_configured) {
@@ -675,6 +684,11 @@ async function sendMessage(raw) {
 function cancelRecording() {
   micGeneration++;
   micPending = false;
+  if (browserSpeech) {
+    const session = browserSpeech;
+    browserSpeech = null;
+    session.recognition.abort();
+  }
   if (recording) {
     recording.cancelled = true;
     if (recording.recorder.state !== "inactive") recording.recorder.stop();
@@ -685,13 +699,17 @@ function cancelRecording() {
   setState("idle");
 }
 async function startRecording() {
-  if (recording || micPending) return;
+  if (recording || micPending || browserSpeech) return;
     cleanupMicrophoneTest();
   unlock();
   if (transcribing) { transcribing.abort(); transcribing = null; }
   stopTurn();
   if (!config.groq_configured) {
     notice("Configure Groq before using the microphone.", "Setup", () => openPanel("settings"));
+    return;
+  }
+  if (voicePreference("browser-speech") === "true" && BrowserSpeechRecognition) {
+    startBrowserSpeech();
     return;
   }
   if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
@@ -736,12 +754,14 @@ async function startRecording() {
       try {
         const form = new FormData();
         form.append("file", blob, "recording");
+          form.append("quality", "accurate");
           if (voicePreference("language")) form.append("language", voicePreference("language"));
         const res = await request("/api/transcribe", {method: "POST", body: form, signal: controller.signal});
         const data = await res.json();
           if (!controller.signal.aborted && data.text?.trim()) {
             setState("idle");
-            reviewTranscript(data.text);
+              if (voicePreference("review") === "true") reviewTranscript(data.text);
+              else await sendMessage(data.text);
           } else if (!controller.signal.aborted) {
             setState("idle"); notice("No clear speech was detected. Try again or select another microphone in Voice settings.");
           }
@@ -766,14 +786,46 @@ async function startRecording() {
   }
 }
 let transcribing = null;
+function startBrowserSpeech() {
+  const recognition = new BrowserSpeechRecognition();
+  const session = {recognition, text: "", failed: false};
+  browserSpeech = session;
+  recognition.lang = voicePreference("language") || navigator.language || "en-US";
+  recognition.continuous = true;
+  recognition.interimResults = true;
+  recognition.onstart = () => { if (browserSpeech === session) setState("listening"); };
+  recognition.onresult = event => {
+    if (browserSpeech === session) session.text = Array.from(event.results, result => result[0].transcript).join(" ").trim();
+  };
+  recognition.onerror = event => {
+    session.failed = true;
+    if (browserSpeech === session && event.error !== "aborted")
+      notice("Browser speech recognition failed. Check microphone permission or switch to Groq in Voice settings.");
+  };
+  recognition.onend = () => {
+    if (browserSpeech !== session) return;
+    browserSpeech = null;
+    setState("idle");
+    if (!session.failed && session.text) {
+      if (voicePreference("review") === "true") reviewTranscript(session.text);
+      else sendMessage(session.text);
+    } else if (!session.failed) notice("No speech was detected. Tap the microphone to try again.");
+  };
+  try { recognition.start(); }
+  catch {
+    browserSpeech = null;
+    showError("Could not start browser speech recognition. Try Groq in Voice settings.");
+  }
+}
 function finishRecording() {
+  if (browserSpeech) { browserSpeech.recognition.stop(); return; }
   if (micPending) { micGeneration++; micPending = false; setState("idle"); return; }
   if (recording?.recorder.state === "recording") {
     if (performance.now() - recording.startedAt < 650) {
       recording.cancelled = true;
       recording.recorder.stop();
       setState("idle");
-      notice("Hold the microphone button for at least a second while speaking.");
+        notice("Speak for at least a second, then tap the microphone to send.");
       return;
     }
     recording.recorder.stop();
@@ -783,7 +835,7 @@ function haltAll() {
   cleanupSpeakerTest();
     cleanupMicrophoneTest();
   if (transcribing) { transcribing.abort(); transcribing = null; }
-  if (recording || micPending) cancelRecording();
+  if (recording || micPending || browserSpeech) cancelRecording();
   stopTurn();
 }
 
@@ -912,7 +964,7 @@ function renderTools() {
 }
 function renderVoice() {
   panelBody.className = "stack";
-    panelBody.replaceChildren(card("Push to talk", "Hold Space or the microphone until you finish speaking. Release to review and send the transcript."));
+    panelBody.replaceChildren(card("Voice input", "Tap the microphone to start. Tap again when you finish speaking to send your message."));
     const mic = card("Microphone settings", "Detect microphones to choose the input your browser should use.");
     const select = document.createElement("select");
     select.className = "field"; select.setAttribute("aria-label", "Microphone");
@@ -946,6 +998,20 @@ function renderVoice() {
     language.value = voicePreference("language");
     language.addEventListener("change", () => saveVoicePreference("language", language.value));
     mic.append(select, detect, micStatus, paragraph("Speech language"), language);
+    const review = document.createElement("label");
+    const reviewCheck = document.createElement("input");
+    reviewCheck.type = "checkbox"; reviewCheck.checked = voicePreference("review") === "true";
+    reviewCheck.addEventListener("change", () => saveVoicePreference("review", String(reviewCheck.checked)));
+    review.append(reviewCheck, document.createTextNode(" Review transcript before sending"));
+    mic.append(review);
+    if (BrowserSpeechRecognition) {
+      const browserLabel = document.createElement("label");
+      const browserCheck = document.createElement("input");
+      browserCheck.type = "checkbox"; browserCheck.checked = voicePreference("browser-speech") === "true";
+      browserCheck.addEventListener("change", () => saveVoicePreference("browser-speech", String(browserCheck.checked)));
+      browserLabel.append(browserCheck, document.createTextNode(" Use browser speech recognition"));
+      mic.append(browserLabel, paragraph("Browser recognition may send audio to your browser provider and uses its default microphone."));
+    }
     const testMic = document.createElement("button");
     testMic.type = "button"; testMic.className = "action"; testMic.textContent = "Test microphone locally";
     const micResult = document.createElement("div");
@@ -954,12 +1020,12 @@ function renderVoice() {
     mic.append(testMic, micResult);
     panelBody.append(mic);
   const row = document.createElement("div"); row.className = "row";
-  const talk = button("Hold to talk", "talk", "action primary");
+    const talk = button("Talk", "talk", "action primary");
     const toggle = document.createElement("button");
     toggle.type = "button"; toggle.id = "toggle-recording"; toggle.className = "action primary";
     toggle.textContent = state === "listening" ? "Stop and review" : "Start recording";
     toggle.addEventListener("click", () => {
-      if (recording || micPending) finishRecording();
+      if (recording || micPending || browserSpeech) finishRecording();
       else startRecording();
     });
     row.append(toggle, talk, button("Stop", "stop"), button(muted ? "Unmute" : "Mute", "mute"));
@@ -1159,7 +1225,8 @@ function handleAction(action) {
 }
 document.addEventListener("click", e => {
   const target = e.target.closest("[data-action]");
-  if (target && target.dataset.action !== "talk") handleAction(target.dataset.action);
+  if (target?.dataset.action === "talk") toggleRecording();
+  else if (target) handleAction(target.dataset.action);
   if (!e.target.closest("#menu")) $("#menu").open = false;
 });
 $("#close-panel").addEventListener("click", closePanel);
@@ -1169,27 +1236,16 @@ $("#ask-form").addEventListener("submit", e => {
   const input = $("#ask"), value = input.value;
   input.value = ""; $("#ask-form").classList.remove("filled"); sendMessage(value);
 });
-let talkPointer = null, spaceHeld = false;
-document.addEventListener("pointerdown", e => {
-  if (!e.target.closest('[data-action="talk"]') || e.button !== 0 || talkPointer !== null) return;
-  e.preventDefault();
-  talkPointer = e.pointerId;
-  e.target.setPointerCapture?.(e.pointerId);
-  startRecording();
-});
-document.addEventListener("pointerup", e => {
-  if (e.pointerId !== talkPointer) return;
-  talkPointer = null; finishRecording();
-});
-document.addEventListener("pointercancel", e => {
-  if (e.pointerId !== talkPointer) return;
-  talkPointer = null; cancelRecording();
-});
+function toggleRecording() {
+  if (recording || micPending || browserSpeech) finishRecording();
+  else startRecording();
+}
+let spaceHeld = false;
 document.addEventListener("keydown", e => {
   const editing = e.target.matches("input, textarea, [contenteditable=true]");
   if (e.key === "Escape") { haltAll(); closePanel(); return; }
   if (e.code === "Space" && !editing && !e.ctrlKey && !e.metaKey && !e.altKey &&
-      (!e.target.closest("button") || e.target.closest('[data-action="talk"]'))) {
+      !e.target.closest("button")) {
     e.preventDefault();
     if (!spaceHeld && !e.repeat) { spaceHeld = true; startRecording(); }
   }
@@ -1198,12 +1254,10 @@ document.addEventListener("keyup", e => {
   if (e.code === "Space" && spaceHeld) { e.preventDefault(); spaceHeld = false; finishRecording(); }
 });
 window.addEventListener("blur", () => {
-  if (spaceHeld || talkPointer !== null) {
-    spaceHeld = false; talkPointer = null; cancelRecording();
-  }
+  if (spaceHeld) { spaceHeld = false; cancelRecording(); }
 });
 document.addEventListener("visibilitychange", () => {
-  if (document.hidden && (recording || micPending)) cancelRecording();
+  if (document.hidden && (recording || micPending || browserSpeech)) cancelRecording();
 });
 async function boot() {
   try {

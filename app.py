@@ -210,7 +210,7 @@ async def chat(body: ChatRequest):
 
 
 @app.post("/api/transcribe")
-async def transcribe(file: UploadFile = File(...), language: str = Form(default="")):
+async def transcribe(file: UploadFile = File(...), language: str = Form(default=""), quality: str = Form(default="")):
     if not GROQ_KEY or not STT_MODEL:
         raise HTTPException(503, "Add your Groq key and speech model to .env, then restart.")
     audio = await file.read(MAX_AUDIO + 1)
@@ -225,12 +225,15 @@ async def transcribe(file: UploadFile = File(...), language: str = Form(default=
         raise HTTPException(400, "This browser's recording format is unsupported.")
     if language and (len(language) != 2 or not language.isascii() or not language.isalpha()):
         raise HTTPException(400, "Invalid speech language.")
+    if quality not in ("", "accurate"):
+        raise HTTPException(400, "Invalid speech quality setting.")
     try:
         async with httpx.AsyncClient(timeout=90) as client:
             response = await client.post(
                 "https://api.groq.com/openai/v1/audio/transcriptions",
                 headers={"Authorization": f"Bearer {GROQ_KEY}"},
-                data={"model": STT_MODEL, "response_format": "verbose_json", "temperature": "0",
+                data={"model": "whisper-large-v3" if quality == "accurate" else STT_MODEL,
+                      "response_format": "verbose_json", "temperature": "0",
                       **({"language": language.lower()} if language else {})},
                 files={"file": (f"recording.{ext}", audio, mime)},
             )
