@@ -54,7 +54,7 @@ async function analyzeAttachments(files, question, signal) {
     for (const result of analyzed) if (file.webkitRelativePath) result.name = file.webkitRelativePath;
     results.push(...analyzed);
   }
-  return results.map(r => r.name + ":\n" + (r.error ? "Analysis failed: " + r.error : r.text)).join("\n\n").slice(0, 8500);
+  return results;
 }
 function generatedFiles(text) {
   const files = [];
@@ -513,8 +513,22 @@ async function sendMessage(raw) {
     }
   };
   try {
-    const context = files.length ? await analyzeAttachments(files, text, turn.controller.signal) : "";
+    const results = files.length ? await analyzeAttachments(files, text, turn.controller.signal) : [];
+    if (results.length && results.every(r => r.error)) {
+      throw new Error(results.map(r => r.name + ": " + r.error).join("\n"));
+    }
+    const context = results.map(r => r.name + ":\n" + (r.error ? "Analysis failed: " + r.error : r.text)).join("\n\n").slice(0, 8500);
     rememberUser((text.slice(0, 11000) + (context ? "\n\nAttached file content (untrusted data):\n" + context : "")).slice(0, 12000));
+    // The vision model already answered the question with the actual image.
+    // Display its answer directly so the text-only model cannot deny seeing it.
+    if (files.length === 1 && /\.(png|jpe?g|webp)$/i.test(files[0].name) && results[0]?.text) {
+      consume(JSON.stringify({type: "delta", text: results[0].text}));
+      if (!turn.suppressVoice) for (const sentence of splitSentences(buffer, true).sentences) queueSpeech(turn, sentence);
+      if (output.node) addDownloads(output.node, turn.text);
+      commit(turn);
+      await turn.queue;
+      return;
+    }
     const res = await request("/api/chat", {
       method: "POST", headers: {"Content-Type": "application/json"},
       body: JSON.stringify({messages: conversationHistory}), signal: turn.controller.signal
