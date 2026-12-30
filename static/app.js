@@ -4,6 +4,8 @@ const stage = $("#stage");
 const panel = $("#panel");
 const panelBody = $("#panel-body");
 const player = $("#player");
+// Keep the composer element alive when the chat panel is rebuilt.
+const attachmentBar = $("#attachment-bar");
 const labels = {
   home: "Home", chat: "Chat", tools: "Tools", voice: "Voice", settings: "Settings",
   about: "About", summarize: "Summarize this page", plan: "Plan my day",
@@ -163,15 +165,14 @@ function appendMediaPreview(container, preview, compact = false) {
 $("#close-media-preview").addEventListener("click", () => $("#media-preview").close());
 $("#media-preview").addEventListener("close", () => $("#media-preview-body").replaceChildren());
 function placeAttachmentBar() {
-  const bar = $("#attachment-bar");
   const target = currentPanel === "chat" ? $("#chat-form") : $("#ask-form");
-  if (target) target.before(bar);
+  if (target) target.before(attachmentBar);
 }
 function pickFiles(folder = false) {
   $(folder ? "#folder-picker" : "#file-picker").click();
 }
 function showAttachments() {
-  const bar = $("#attachment-bar");
+  const bar = attachmentBar;
   bar.replaceChildren();
   bar.hidden = !attachments.length;
   $("#ask-form").classList.toggle("filled", Boolean(attachments.length || $("#ask").value.trim()));
@@ -939,8 +940,9 @@ function openPanel(name) {
   if (currentPanel === name && !panel.hidden) return;
   cleanupSpeakerTest();
     cleanupMicrophoneTest();
+    // Move the shared composer out before replacing the panel's children.
+    $("#ask-form").before(attachmentBar);
   currentPanel = name;
-    placeAttachmentBar();
   $("#menu").open = false;
   $("#panel-backdrop").hidden = false;
   panel.hidden = false;

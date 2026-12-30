@@ -11,10 +11,11 @@ class Element {
     this.dataset = {};
     this.classList = {add() {}, toggle() {}, contains() { return false; }};
     this.hidden = true;
+    this.value = "";
   }
   append() {}
-  before() {}
-  replaceChildren() {}
+  before(element) { this.insertedBefore = element; }
+  replaceChildren() { this.wasReplaced = true; }
   setAttribute() {}
   addEventListener() {}
 }
@@ -70,4 +71,10 @@ run('openPanel("voice")');
 assert.equal(run('currentPanel'), "voice");
 assert.equal(elements.get("#panel").hidden, false);
 run('closePanel()');
+// A panel rebuild can temporarily detach the shared attachment bar.
+const sharedBar = elements.get("#attachment-bar");
+elements.delete("#attachment-bar");
+run('placeAttachmentBar(); showAttachments()');
+assert.equal(elements.get("#ask-form").insertedBefore, sharedBar);
+assert.equal(sharedBar.wasReplaced, true);
 console.log("Frontend logic checks passed.");
