@@ -1,5 +1,7 @@
 # Ava assistant
 
+**Live website:** [Open Ava AI Assistant](https://ava-web-assistant.onrender.com/)
+
 A responsive voice and text assistant with an animated blue orb, a conversation sheet, Groq chat and transcription, and Fish Audio speech. The interface is built with HTML, CSS and SVG.
 
 ## Hosted on Render
