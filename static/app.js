@@ -18,6 +18,13 @@ let micPending = false, micGeneration = 0, audioContext, analyser, mediaSource, 
 let conversationHistory = [], displayMessages = [], timers = new Map(), pendingAlerts = [], noticeTimer, errorTimer, noticeAction;
 let unlocked = false;
 let speakerTest = null;
+let microphoneTest = null;
+function microphoneConstraints() {
+  const audio = {echoCancellation: true, noiseSuppression: true, autoGainControl: true};
+  const deviceId = voicePreference("microphone");
+  if (deviceId) audio.deviceId = {exact: deviceId};
+  return audio;
+}
 function voicePreference(key) {
   try { return localStorage.getItem("ava-" + key) || ""; } catch { return ""; }
 }
@@ -203,6 +210,8 @@ function setState(next) {
     stage.style.setProperty("--level", "0");
   }
   renderStatus();
+  const recordButton = $("#toggle-recording");
+  if (recordButton) recordButton.textContent = next === "listening" ? "Stop and review" : "Start recording";
 }
 function renderStatus() {
   const names = {boot: "Starting", idle: "Ready", listening: "Listening", thinking: "Thinking", speaking: "Speaking", error: "Attention"};
@@ -677,6 +686,7 @@ function cancelRecording() {
 }
 async function startRecording() {
   if (recording || micPending) return;
+    cleanupMicrophoneTest();
   unlock();
   if (transcribing) { transcribing.abort(); transcribing = null; }
   stopTurn();
@@ -692,45 +702,31 @@ async function startRecording() {
   micPending = true;
   try {
     ensureAudio();
-    const deviceId = voicePreference("microphone");
-    const audio = {echoCancellation: true, noiseSuppression: true, autoGainControl: true};
-    if (deviceId) audio.deviceId = {exact: deviceId};
-    const stream = await navigator.mediaDevices.getUserMedia({audio});
+    const stream = await navigator.mediaDevices.getUserMedia({audio: microphoneConstraints()});
     if (generation !== micGeneration) { stream.getTracks().forEach(t => t.stop()); return; }
     micPending = false;
     const type = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus"]
       .find(t => MediaRecorder.isTypeSupported(t));
     if (!type) { stream.getTracks().forEach(t => t.stop()); throw new Error("No supported microphone recording format."); }
     const recorder = new MediaRecorder(stream, {mimeType: type});
-    const session = {recorder, stream, chunks: [], cancelled: false, startedAt: 0, speechFrames: 0, meter: null};
+    const session = {recorder, stream, chunks: [], cancelled: false, startedAt: 0};
     recording = session;
     if (audioContext && analyser) {
-      micSource = audioContext.createMediaStreamSource(stream);
-      // A separate analyser avoids sending microphone audio to the speakers.
-      const micAnalyser = audioContext.createAnalyser();
-      micAnalyser.fftSize = 256;
-      micSource.connect(micAnalyser);
-      animateLevel(micAnalyser);
-      const samples = new Float32Array(micAnalyser.fftSize);
-      session.meter = setInterval(() => {
-        micAnalyser.getFloatTimeDomainData(samples);
-        let energy = 0;
-        for (const sample of samples) energy += sample * sample;
-        if (Math.sqrt(energy / samples.length) > 0.006) session.speechFrames++;
-      }, 50);
+      try {
+        micSource = audioContext.createMediaStreamSource(stream);
+        // The visual meter is optional and never determines whether audio is sent.
+        const micAnalyser = audioContext.createAnalyser();
+        micAnalyser.fftSize = 256;
+        micSource.connect(micAnalyser);
+        animateLevel(micAnalyser);
+      } catch { /* MediaRecorder can still capture audio without a visual meter. */ }
     }
     recorder.ondataavailable = e => { if (e.data.size) session.chunks.push(e.data); };
     recorder.onstop = async () => {
-      clearInterval(session.meter);
       stream.getTracks().forEach(t => t.stop());
       if (micSource) { micSource.disconnect(); micSource = null; }
       if (recording === session) recording = null;
       if (session.cancelled) return;
-      if (session.meter && audioContext?.state === "running" && session.speechFrames < 3) {
-        setState("idle");
-        notice("Little or no microphone sound detected. Check the microphone in Voice settings and try again.");
-        return;
-      }
       const blob = new Blob(session.chunks, {type: recorder.mimeType});
       if (!blob.size) { setState("idle"); return; }
       setState("thinking");
@@ -785,6 +781,7 @@ function finishRecording() {
 }
 function haltAll() {
   cleanupSpeakerTest();
+    cleanupMicrophoneTest();
   if (transcribing) { transcribing.abort(); transcribing = null; }
   if (recording || micPending) cancelRecording();
   stopTurn();
@@ -855,6 +852,7 @@ function openPanel(name) {
   if (name === "home") { closePanel(); return; }
   if (currentPanel === name && !panel.hidden) return;
   cleanupSpeakerTest();
+    cleanupMicrophoneTest();
   currentPanel = name;
     placeAttachmentBar();
   $("#menu").open = false;
@@ -872,7 +870,7 @@ function openPanel(name) {
   else if (name === "summarize" || name === "code" || name === "study") renderPrompt(name);
 }
 function closePanel() {
-  cleanupSpeakerTest(); panel.hidden = true; $("#panel-backdrop").hidden = true; currentPanel = "";
+  cleanupSpeakerTest(); cleanupMicrophoneTest(); panel.hidden = true; $("#panel-backdrop").hidden = true; currentPanel = "";
   placeAttachmentBar();
 }
 function renderChat() {
@@ -948,10 +946,23 @@ function renderVoice() {
     language.value = voicePreference("language");
     language.addEventListener("change", () => saveVoicePreference("language", language.value));
     mic.append(select, detect, micStatus, paragraph("Speech language"), language);
+    const testMic = document.createElement("button");
+    testMic.type = "button"; testMic.className = "action"; testMic.textContent = "Test microphone locally";
+    const micResult = document.createElement("div");
+    micResult.setAttribute("role", "status");
+    testMic.addEventListener("click", () => testMicrophoneLocally(micResult, testMic));
+    mic.append(testMic, micResult);
     panelBody.append(mic);
   const row = document.createElement("div"); row.className = "row";
   const talk = button("Hold to talk", "talk", "action primary");
-  row.append(talk, button("Stop", "stop"), button(muted ? "Unmute" : "Mute", "mute"));
+    const toggle = document.createElement("button");
+    toggle.type = "button"; toggle.id = "toggle-recording"; toggle.className = "action primary";
+    toggle.textContent = state === "listening" ? "Stop and review" : "Start recording";
+    toggle.addEventListener("click", () => {
+      if (recording || micPending) finishRecording();
+      else startRecording();
+    });
+    row.append(toggle, talk, button("Stop", "stop"), button(muted ? "Unmute" : "Mute", "mute"));
   panelBody.append(row, paragraph(config.voice_configured ? "Fish Audio voice is configured." : "Add your Fish Audio key and voice ID in .env to enable spoken replies."));
   const test = card("Speaker test", "Generate a short sample and play it using your browser’s audio controls.");
   test.append(button("Test speaker", "test-speaker"), Object.assign(document.createElement("div"), {id: "speaker-result"}));
@@ -991,6 +1002,57 @@ async function testSpeaker() {
   } catch (error) {
     if (error.name !== "AbortError" && speakerTest === test) result.textContent = error.message;
   }
+function cleanupMicrophoneTest() {
+  const test = microphoneTest;
+  if (!test) return;
+  microphoneTest = null;
+  clearTimeout(test.timer);
+  if (test.recorder && test.recorder.state !== "inactive") test.recorder.stop();
+  test.stream?.getTracks().forEach(track => track.stop());
+  if (test.url) URL.revokeObjectURL(test.url);
+  if (test.audio) { test.audio.pause(); test.audio.removeAttribute("src"); test.audio.load(); }
+}
+async function testMicrophoneLocally(result, button) {
+  cleanupMicrophoneTest();
+  if (recording || micPending) { result.textContent = "Stop recording before testing."; return; }
+  if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
+    result.textContent = "Microphone testing requires HTTPS and a supported browser."; return;
+  }
+  const test = {stream: null, recorder: null, timer: null, url: null, audio: null};
+  microphoneTest = test;
+  button.disabled = true;
+  result.textContent = "Requesting microphone access…";
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({audio: microphoneConstraints()});
+    if (microphoneTest !== test) { stream.getTracks().forEach(t => t.stop()); return; }
+    test.stream = stream;
+    const type = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus"]
+      .find(t => MediaRecorder.isTypeSupported(t));
+    const recorder = new MediaRecorder(stream, type ? {mimeType: type} : undefined);
+    test.recorder = recorder;
+    const chunks = [];
+    recorder.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
+    recorder.onstop = () => {
+      stream.getTracks().forEach(t => t.stop());
+      if (microphoneTest !== test) return;
+      const blob = new Blob(chunks, {type: recorder.mimeType});
+      if (!blob.size) { result.textContent = "No recording was captured. Check your browser microphone permission."; return; }
+      test.url = URL.createObjectURL(blob);
+      test.audio = document.createElement("audio"); test.audio.controls = true; test.audio.src = test.url;
+      result.replaceChildren(document.createTextNode("Play this local recording to check your voice."), test.audio);
+    };
+    recorder.onerror = () => { cleanupMicrophoneTest(); result.textContent = "Microphone recording failed."; };
+    recorder.start();
+    result.textContent = "Speak now. Recording five seconds locally…";
+    test.timer = setTimeout(() => { if (recorder.state === "recording") recorder.stop(); }, 5000);
+  } catch (error) {
+    if (microphoneTest === test) {
+      cleanupMicrophoneTest();
+      result.textContent = error.name === "OverconstrainedError" ? "Selected microphone is unavailable. Choose System default or detect microphones again." :
+        "Microphone access failed. Check browser permissions and your input device.";
+    }
+  } finally { button.disabled = false; }
+}
 }
 function renderSettings() {
   panelBody.className = "stack";
