@@ -53,6 +53,9 @@ assert.match(run('localCommand("Set a timer for 999 hours")'), /between one seco
 assert.equal(run('localCommand("Explain timers")'), null);
 assert.equal(run('encodePcmWav([new Float32Array(48000)], 48000).size'), 32044);
 assert.equal(run('encodePcmWav([new Float32Array(44100)], 44100).type'), "audio/wav");
+assert.equal(run('isMobileAudio({userAgent:"Android"})'), true);
+assert.equal(run('isMobileAudio({userAgent:"Macintosh", platform:"MacIntel", maxTouchPoints:5})'), true);
+assert.equal(run('isMobileAudio({userAgent:"Windows", platform:"Win32", maxTouchPoints:0})'), false);
 let Capture;
 const messages = [];
 vm.runInNewContext(fs.readFileSync(path.join(root, "capture-worklet.js"), "utf8"), {

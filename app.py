@@ -1,4 +1,5 @@
 """Ava's API. Provider credentials stay on the server."""
+import asyncio
 import json
 import os
 from pathlib import Path
@@ -13,6 +14,7 @@ from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 from public_limits import PublicLimits
 from media_tools import analyze_files, make_bundle, generated_bytes
+from audio_signal import signal_levels, is_silent, likely_weak_hallucination
 from fastapi import Form
 
 ROOT = Path(__file__).resolve().parent
@@ -227,6 +229,9 @@ async def transcribe(file: UploadFile = File(...), language: str = Form(default=
         raise HTTPException(400, "Invalid speech language.")
     if quality not in ("", "accurate"):
         raise HTTPException(400, "Invalid speech quality setting.")
+    levels = await asyncio.to_thread(signal_levels, audio)
+    if is_silent(levels):
+        return {"text": "", "uncertain": True, "reason": "silent"}
     try:
         async with httpx.AsyncClient(timeout=90) as client:
             response = await client.post(
@@ -239,7 +244,10 @@ async def transcribe(file: UploadFile = File(...), language: str = Form(default=
             )
         if not response.is_success:
             raise HTTPException(502, groq_error(response, "transcription"))
-        return parse_transcription(response.json())
+        result = parse_transcription(response.json())
+        if likely_weak_hallucination(result["text"], levels):
+            return {"text": "", "uncertain": True, "reason": "weak_audio"}
+        return result
     except (httpx.HTTPError, ValueError, KeyError):
         raise HTTPException(502, "Could not reach Groq or read the transcription.") from None
 

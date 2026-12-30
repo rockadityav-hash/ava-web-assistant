@@ -26,11 +26,34 @@ function rememberRecording(blob) {
   if (lastRecordingUrl) URL.revokeObjectURL(lastRecordingUrl);
   lastRecordingUrl = URL.createObjectURL(blob);
 }
+function isMobileAudio(device = navigator) {
+  return /Android|iPhone|iPad|iPod/i.test(device.userAgent || "") ||
+    (device.platform === "MacIntel" && device.maxTouchPoints > 1);
+}
+function nativeAudioType(device = navigator) {
+  const ios = /iPhone|iPad|iPod/i.test(device.userAgent || "") ||
+    (device.platform === "MacIntel" && device.maxTouchPoints > 1);
+  const types = ios ? ["audio/mp4", "audio/webm;codecs=opus", "audio/webm"] :
+    ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus"];
+  return types.find(type => MediaRecorder.isTypeSupported?.(type));
+}
 function microphoneConstraints() {
   const audio = {echoCancellation: true, noiseSuppression: false, autoGainControl: true};
   const deviceId = voicePreference("microphone");
   if (deviceId) audio.deviceId = {exact: deviceId};
   return audio;
+}
+async function openMicrophone() {
+  const constraints = microphoneConstraints();
+  try { return await navigator.mediaDevices.getUserMedia({audio: constraints}); }
+  catch (error) {
+    if (constraints.deviceId && ["OverconstrainedError", "NotFoundError"].includes(error.name)) {
+      saveVoicePreference("microphone", "");
+      const {deviceId, ...fallback} = constraints;
+      return navigator.mediaDevices.getUserMedia({audio: fallback});
+    }
+    throw error;
+  }
 }
 function encodePcmWav(chunks, sourceRate) {
   const size = chunks.reduce((sum, chunk) => sum + chunk.length, 0);
@@ -774,17 +797,19 @@ async function startRecording() {
   micPending = true;
   try {
     ensureAudio();
-    const stream = await navigator.mediaDevices.getUserMedia({audio: microphoneConstraints()});
+    const stream = await openMicrophone();
     if (generation !== micGeneration) { stream.getTracks().forEach(t => t.stop()); return; }
-    const type = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus"]
-      .find(t => MediaRecorder.isTypeSupported(t));
+    const type = nativeAudioType();
     let recorder = null;
-    try { recorder = await createPcmRecorder(stream); } catch { /* Fall back to the browser recorder. */ }
+    // Mobile browsers can suspend Web Audio while the microphone is active.
+    if (!isMobileAudio()) {
+      try { recorder = await createPcmRecorder(stream); } catch { /* Fall back to the browser recorder. */ }
+    }
     if (generation !== micGeneration) { stream.getTracks().forEach(t => t.stop()); return; }
     micPending = false;
     if (!recorder) {
-      if (!type) { stream.getTracks().forEach(t => t.stop()); throw new Error("No supported microphone recording format."); }
-      recorder = new MediaRecorder(stream, {mimeType: type});
+      try { recorder = new MediaRecorder(stream, type ? {mimeType: type} : undefined); }
+      catch (error) { stream.getTracks().forEach(t => t.stop()); throw error; }
     }
     const session = {recorder, stream, chunks: [], cancelled: false, startedAt: 0, timeout: null};
     recording = session;
@@ -805,7 +830,7 @@ async function startRecording() {
       if (micSource) { micSource.disconnect(); micSource = null; }
       if (recording === session) recording = null;
       if (session.cancelled) return;
-      const blob = new Blob(session.chunks, {type: recorder.mimeType});
+      const blob = new Blob(session.chunks, {type: recorder.mimeType || session.chunks[0]?.type});
       if (!blob.size) { setState("idle"); return; }
       rememberRecording(blob);
       setState("thinking");
@@ -1124,11 +1149,10 @@ async function testMicrophoneLocally(result, button) {
   button.disabled = true;
   result.textContent = "Requesting microphone access…";
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({audio: microphoneConstraints()});
+    const stream = await openMicrophone();
     if (microphoneTest !== test) { stream.getTracks().forEach(t => t.stop()); return; }
     test.stream = stream;
-    const type = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus"]
-      .find(t => MediaRecorder.isTypeSupported(t));
+    const type = nativeAudioType();
     const recorder = new MediaRecorder(stream, type ? {mimeType: type} : undefined);
     test.recorder = recorder;
     const chunks = [];
