@@ -19,13 +19,75 @@ let conversationHistory = [], displayMessages = [], timers = new Map(), pendingA
 let unlocked = false;
 let speakerTest = null;
 let microphoneTest = null;
-let browserSpeech = null;
-const BrowserSpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+let lastRecordingUrl = null;
+function rememberRecording(blob) {
+  if (lastRecordingUrl) URL.revokeObjectURL(lastRecordingUrl);
+  lastRecordingUrl = URL.createObjectURL(blob);
+}
 function microphoneConstraints() {
-  const audio = {echoCancellation: true, noiseSuppression: true, autoGainControl: true};
+  const audio = {echoCancellation: true, noiseSuppression: false, autoGainControl: true};
   const deviceId = voicePreference("microphone");
   if (deviceId) audio.deviceId = {exact: deviceId};
   return audio;
+}
+function encodePcmWav(chunks, sourceRate) {
+  const size = chunks.reduce((sum, chunk) => sum + chunk.length, 0);
+  const input = new Float32Array(size);
+  let offset = 0, peak = 0;
+  for (const chunk of chunks) {
+    input.set(chunk, offset); offset += chunk.length;
+    for (const sample of chunk) peak = Math.max(peak, Math.abs(sample));
+  }
+  const rate = 16000, length = Math.floor(size * rate / sourceRate);
+  const bytes = new ArrayBuffer(44 + length * 2), view = new DataView(bytes);
+  const write = (at, text) => { for (let i = 0; i < text.length; i++) view.setUint8(at + i, text.charCodeAt(i)); };
+  write(0, "RIFF"); view.setUint32(4, 36 + length * 2, true); write(8, "WAVEfmt ");
+  view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
+  view.setUint32(24, rate, true); view.setUint32(28, rate * 2, true);
+  view.setUint16(32, 2, true); view.setUint16(34, 16, true);
+  write(36, "data"); view.setUint32(40, length * 2, true);
+  const gain = peak > 0.002 ? Math.min(4, 0.85 / peak) : 1;
+  for (let i = 0; i < length; i++) {
+    const start = Math.floor(i * sourceRate / rate);
+    const end = Math.max(start + 1, Math.floor((i + 1) * sourceRate / rate));
+    let sum = 0;
+    for (let j = start; j < end && j < size; j++) sum += input[j];
+    const sample = Math.max(-1, Math.min(1, sum / (end - start) * gain));
+    view.setInt16(44 + i * 2, sample < 0 ? sample * 32768 : sample * 32767, true);
+  }
+  return new Blob([bytes], {type: "audio/wav"});
+}
+let captureModule = null;
+async function createPcmRecorder(stream) {
+  if (!audioContext?.audioWorklet || !window.AudioWorkletNode) return null;
+  if (audioContext.state !== "running") await audioContext.resume();
+  if (audioContext.state !== "running") return null;
+  if (!captureModule) captureModule = audioContext.audioWorklet.addModule("/static/capture-worklet.js")
+    .catch(error => { captureModule = null; throw error; });
+  await captureModule;
+  const source = audioContext.createMediaStreamSource(stream);
+  const node = new AudioWorkletNode(audioContext, "ava-capture");
+  const silent = audioContext.createGain(); silent.gain.value = 0;
+  const chunks = [];
+  const recorder = {state: "inactive", mimeType: "audio/wav", ondataavailable: null, onstop: null,
+    start() {
+      recorder.state = "recording";
+      source.connect(node); node.connect(silent); silent.connect(audioContext.destination);
+    },
+    stop() {
+      if (recorder.state !== "recording") return;
+      recorder.state = "inactive"; node.port.postMessage("stop");
+    }
+  };
+  node.port.onmessage = event => {
+    if (event.data.type === "samples") chunks.push(event.data.samples);
+    if (event.data.type === "stopped") {
+      source.disconnect(); node.disconnect(); silent.disconnect(); node.port.close();
+      recorder.ondataavailable?.({data: encodePcmWav(chunks, audioContext.sampleRate)});
+      recorder.onstop?.();
+    }
+  };
+  return recorder;
 }
 function voicePreference(key) {
   try { return localStorage.getItem("ava-" + key) || ""; } catch { return ""; }
@@ -582,7 +644,7 @@ async function sendMessage(raw) {
   const text = (raw.trim() || (files.length ? "Analyze these files." : "")).slice(0, 12000);
   if (!text) return;
   if (transcribing) { transcribing.abort(); transcribing = null; }
-  if (recording || micPending || browserSpeech) cancelRecording();
+  if (recording || micPending) cancelRecording();
   stopTurn();
   openPanel("chat");
     if (files.length && !config.groq_configured) {
@@ -684,11 +746,6 @@ async function sendMessage(raw) {
 function cancelRecording() {
   micGeneration++;
   micPending = false;
-  if (browserSpeech) {
-    const session = browserSpeech;
-    browserSpeech = null;
-    session.recognition.abort();
-  }
   if (recording) {
     recording.cancelled = true;
     if (recording.recorder.state !== "inactive") recording.recorder.stop();
@@ -699,17 +756,13 @@ function cancelRecording() {
   setState("idle");
 }
 async function startRecording() {
-  if (recording || micPending || browserSpeech) return;
+  if (recording || micPending) return;
     cleanupMicrophoneTest();
   unlock();
   if (transcribing) { transcribing.abort(); transcribing = null; }
   stopTurn();
   if (!config.groq_configured) {
     notice("Configure Groq before using the microphone.", "Setup", () => openPanel("settings"));
-    return;
-  }
-  if (voicePreference("browser-speech") === "true" && BrowserSpeechRecognition) {
-    startBrowserSpeech();
     return;
   }
   if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
@@ -722,12 +775,17 @@ async function startRecording() {
     ensureAudio();
     const stream = await navigator.mediaDevices.getUserMedia({audio: microphoneConstraints()});
     if (generation !== micGeneration) { stream.getTracks().forEach(t => t.stop()); return; }
-    micPending = false;
     const type = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg;codecs=opus"]
       .find(t => MediaRecorder.isTypeSupported(t));
-    if (!type) { stream.getTracks().forEach(t => t.stop()); throw new Error("No supported microphone recording format."); }
-    const recorder = new MediaRecorder(stream, {mimeType: type});
-    const session = {recorder, stream, chunks: [], cancelled: false, startedAt: 0};
+    let recorder = null;
+    try { recorder = await createPcmRecorder(stream); } catch { /* Fall back to the browser recorder. */ }
+    if (generation !== micGeneration) { stream.getTracks().forEach(t => t.stop()); return; }
+    micPending = false;
+    if (!recorder) {
+      if (!type) { stream.getTracks().forEach(t => t.stop()); throw new Error("No supported microphone recording format."); }
+      recorder = new MediaRecorder(stream, {mimeType: type});
+    }
+    const session = {recorder, stream, chunks: [], cancelled: false, startedAt: 0, timeout: null};
     recording = session;
     if (audioContext && analyser) {
       try {
@@ -741,12 +799,14 @@ async function startRecording() {
     }
     recorder.ondataavailable = e => { if (e.data.size) session.chunks.push(e.data); };
     recorder.onstop = async () => {
+      clearTimeout(session.timeout);
       stream.getTracks().forEach(t => t.stop());
       if (micSource) { micSource.disconnect(); micSource = null; }
       if (recording === session) recording = null;
       if (session.cancelled) return;
       const blob = new Blob(session.chunks, {type: recorder.mimeType});
       if (!blob.size) { setState("idle"); return; }
+      rememberRecording(blob);
       setState("thinking");
       const controller = new AbortController();
       session.transcription = controller;
@@ -763,7 +823,10 @@ async function startRecording() {
               if (voicePreference("review") === "true") reviewTranscript(data.text);
               else await sendMessage(data.text);
           } else if (!controller.signal.aborted) {
-            setState("idle"); notice("No clear speech was detected. Try again or select another microphone in Voice settings.");
+              setState("idle"); notice("No clear speech was detected.", "Play recording", () => {
+                if (currentPanel === "voice") renderVoice();
+                else openPanel("voice");
+              });
           }
       } catch (error) {
         if (error.name !== "AbortError") showError(error.message);
@@ -774,6 +837,9 @@ async function startRecording() {
     recorder.onerror = () => { cancelRecording(); showError("Microphone recording failed. Try again."); };
     recorder.start();
     session.startedAt = performance.now();
+    session.timeout = setTimeout(() => {
+      if (recorder.state === "recording") recorder.stop();
+    }, 60000);
     setState("listening");
   } catch (error) {
     if (generation !== micGeneration) return;
@@ -786,39 +852,7 @@ async function startRecording() {
   }
 }
 let transcribing = null;
-function startBrowserSpeech() {
-  const recognition = new BrowserSpeechRecognition();
-  const session = {recognition, text: "", failed: false};
-  browserSpeech = session;
-  recognition.lang = voicePreference("language") || navigator.language || "en-US";
-  recognition.continuous = true;
-  recognition.interimResults = true;
-  recognition.onstart = () => { if (browserSpeech === session) setState("listening"); };
-  recognition.onresult = event => {
-    if (browserSpeech === session) session.text = Array.from(event.results, result => result[0].transcript).join(" ").trim();
-  };
-  recognition.onerror = event => {
-    session.failed = true;
-    if (browserSpeech === session && event.error !== "aborted")
-      notice("Browser speech recognition failed. Check microphone permission or switch to Groq in Voice settings.");
-  };
-  recognition.onend = () => {
-    if (browserSpeech !== session) return;
-    browserSpeech = null;
-    setState("idle");
-    if (!session.failed && session.text) {
-      if (voicePreference("review") === "true") reviewTranscript(session.text);
-      else sendMessage(session.text);
-    } else if (!session.failed) notice("No speech was detected. Tap the microphone to try again.");
-  };
-  try { recognition.start(); }
-  catch {
-    browserSpeech = null;
-    showError("Could not start browser speech recognition. Try Groq in Voice settings.");
-  }
-}
 function finishRecording() {
-  if (browserSpeech) { browserSpeech.recognition.stop(); return; }
   if (micPending) { micGeneration++; micPending = false; setState("idle"); return; }
   if (recording?.recorder.state === "recording") {
     if (performance.now() - recording.startedAt < 650) {
@@ -835,7 +869,7 @@ function haltAll() {
   cleanupSpeakerTest();
     cleanupMicrophoneTest();
   if (transcribing) { transcribing.abort(); transcribing = null; }
-  if (recording || micPending || browserSpeech) cancelRecording();
+  if (recording || micPending) cancelRecording();
   stopTurn();
 }
 
@@ -1004,20 +1038,18 @@ function renderVoice() {
     reviewCheck.addEventListener("change", () => saveVoicePreference("review", String(reviewCheck.checked)));
     review.append(reviewCheck, document.createTextNode(" Review transcript before sending"));
     mic.append(review);
-    if (BrowserSpeechRecognition) {
-      const browserLabel = document.createElement("label");
-      const browserCheck = document.createElement("input");
-      browserCheck.type = "checkbox"; browserCheck.checked = voicePreference("browser-speech") === "true";
-      browserCheck.addEventListener("change", () => saveVoicePreference("browser-speech", String(browserCheck.checked)));
-      browserLabel.append(browserCheck, document.createTextNode(" Use browser speech recognition"));
-      mic.append(browserLabel, paragraph("Browser recognition may send audio to your browser provider and uses its default microphone."));
-    }
     const testMic = document.createElement("button");
     testMic.type = "button"; testMic.className = "action"; testMic.textContent = "Test microphone locally";
     const micResult = document.createElement("div");
     micResult.setAttribute("role", "status");
     testMic.addEventListener("click", () => testMicrophoneLocally(micResult, testMic));
     mic.append(testMic, micResult);
+    if (lastRecordingUrl) {
+      const playback = document.createElement("audio");
+      playback.controls = true; playback.src = lastRecordingUrl;
+      playback.setAttribute("aria-label", "Play last microphone recording");
+      mic.append(paragraph("Last voice recording, stored in this tab"), playback);
+    }
     panelBody.append(mic);
   const row = document.createElement("div"); row.className = "row";
     const talk = button("Talk", "talk", "action primary");
@@ -1025,7 +1057,7 @@ function renderVoice() {
     toggle.type = "button"; toggle.id = "toggle-recording"; toggle.className = "action primary";
     toggle.textContent = state === "listening" ? "Stop and review" : "Start recording";
     toggle.addEventListener("click", () => {
-      if (recording || micPending || browserSpeech) finishRecording();
+      if (recording || micPending) finishRecording();
       else startRecording();
     });
     row.append(toggle, talk, button("Stop", "stop"), button(muted ? "Unmute" : "Mute", "mute"));
@@ -1237,7 +1269,7 @@ $("#ask-form").addEventListener("submit", e => {
   input.value = ""; $("#ask-form").classList.remove("filled"); sendMessage(value);
 });
 function toggleRecording() {
-  if (recording || micPending || browserSpeech) finishRecording();
+  if (recording || micPending) finishRecording();
   else startRecording();
 }
 let spaceHeld = false;
@@ -1257,7 +1289,7 @@ window.addEventListener("blur", () => {
   if (spaceHeld) { spaceHeld = false; cancelRecording(); }
 });
 document.addEventListener("visibilitychange", () => {
-  if (document.hidden && (recording || micPending || browserSpeech)) cancelRecording();
+  if (document.hidden && (recording || micPending)) cancelRecording();
 });
 async function boot() {
   try {

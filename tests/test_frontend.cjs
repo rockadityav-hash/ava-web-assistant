@@ -29,7 +29,7 @@ const document = {
   addEventListener() {}
 };
 const context = vm.createContext({
-  document, window: {addEventListener() {}}, crypto: {randomUUID},
+  document, window: {addEventListener() {}}, crypto: {randomUUID}, Blob,
   Option: class Option { constructor(text, value) { this.text = text; this.value = value; } },
   setTimeout() { return 1; }, clearTimeout() {}, cancelAnimationFrame() {},
   fetch: async () => ({ok: true, json: async () => ({
@@ -50,6 +50,20 @@ assert.match(run('localCommand("Set a timer for five minutes")'), /Timer set for
 assert.equal(run("timers.size"), 1);
 assert.match(run('localCommand("Set a timer for 999 hours")'), /between one second and 24 hours/);
 assert.equal(run('localCommand("Explain timers")'), null);
+assert.equal(run('encodePcmWav([new Float32Array(48000)], 48000).size'), 32044);
+assert.equal(run('encodePcmWav([new Float32Array(44100)], 44100).type'), "audio/wav");
+let Capture;
+const messages = [];
+vm.runInNewContext(fs.readFileSync(path.join(root, "capture-worklet.js"), "utf8"), {
+  Float32Array,
+  AudioWorkletProcessor: class { constructor() { this.port = {postMessage: message => messages.push(message)}; } },
+  registerProcessor: (_, processor) => { Capture = processor; }
+});
+const capture = new Capture();
+capture.process([[new Float32Array(128).fill(0.25)]]);
+capture.port.onmessage({data: "stop"});
+assert.equal(messages[0].samples.length, 128);
+assert.equal(messages[1].type, "stopped");
 assert.equal(run('typeof cleanupMicrophoneTest'), "function");
 assert.equal(run('typeof testMicrophoneLocally'), "function");
 run('openPanel("voice")');
